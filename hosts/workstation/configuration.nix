@@ -33,7 +33,6 @@
     virtualization.podman.enable = true;
     virtualization.qemu.host.enable = true;
 
-    apps.dev.gemini.enable = true;
 
     apps.games.roblox.enable = true;
     apps.games.hedgewars.enable = true;

@@ -7,10 +7,10 @@
     ./claude
     ./flutter
     ./gh
-    ./gemini
     ./opencode
     ./rdutil
     ./rust
+    ./t3code
     ./vscode
     ./zed
   ];

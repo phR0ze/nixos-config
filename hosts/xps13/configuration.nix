@@ -18,7 +18,6 @@
 
     devices.printers.brother-hll2405w = true;
 
-    apps.dev.gemini.enable = true;
     apps.media.obs.enable = true;
     apps.network.rustdesk.autostart = false;
 

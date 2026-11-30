@@ -38,6 +38,10 @@
         # from unstable - the same nixpkgs firefight's own flake pins.
         firefight = pkgsUnstable.callPackage ../modules/services/native/firefight/package.nix {};
 
+        # t3code: built from the module's vendored copy of nixpkgs' package, bumped ahead of
+        # nixpkgs to the latest upstream release, with unstable's toolchain (see its package.nix).
+        t3code = pkgsUnstable.callPackage ../modules/apps/dev/t3code/package.nix {};
+
         # Override packages with other versions:
         # caddy/postgresql_17: security fixes (Caddy 2.11.8 path bypasses, PostgreSQL 17.12) ahead of nixpkgs
         # crowdsec: 1.8.2 host LAPI, so the Pangolin stack's agent container (which must not be newer) can move to it

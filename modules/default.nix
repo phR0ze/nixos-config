@@ -612,6 +612,10 @@ in
       apps.dev.claude.sopsFile = cfg.sopsFile;
     })
 
+    (lib.mkIf config.apps.dev.t3code.server.enable {
+      apps.dev.t3code.server.user = cfg.user.name;
+    })
+
     (lib.mkIf (with config.services.native.firefight; server.enable || client.enable || serverUi.enable) {
       services.native.firefight.sopsFile = cfg.sopsFile;
     })

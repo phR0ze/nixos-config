@@ -1,0 +1,296 @@
+feat(snapshot): X11 capture through the t3-x11-snap-shot helper
+
+Upstream SnapShots only support Wayland desktops on Linux and report "X11 capture is not supported"
+everywhere else. On an X11 session (e.g. XFCE) run in "direct" mode like Windows instead: Electron
+global shortcuts, positioned flash/animation overlays and screen-bounds accessibility matching, with
+the helper named by T3CODE_X11_CAPTURE_HELPER_PATH finding, capturing and watching modifier pairs
+(Shift + Shift etc) for the focused window.
+
+diff --git a/apps/desktop/src/snapShot/ActiveWindow.ts b/apps/desktop/src/snapShot/ActiveWindow.ts
+index f2c0efd5..8ac381ab 100644
+--- a/apps/desktop/src/snapShot/ActiveWindow.ts
++++ b/apps/desktop/src/snapShot/ActiveWindow.ts
+@@ -6,9 +6,9 @@ import * as Schema from "effect/Schema";
+ 
+ import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
+ 
+-/** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
++/** id is CGWindowNumber on macOS, HWND on Windows or the X11 window id, matching the capture backend. */
+ export type ActiveWindow = {
+-  readonly platform: "macos" | "windows";
++  readonly platform: "macos" | "windows" | "linux";
+   readonly id: number;
+   readonly title: string;
+   readonly bounds: {
+@@ -188,5 +188,9 @@ async function windowsActiveWindow(): Promise<ActiveWindow | undefined> {
+ export function activeWindow(platform: NodeJS.Platform): Promise<ActiveWindow | undefined> {
+   if (platform === "darwin") return macActiveWindow();
+   if (platform === "win32") return windowsActiveWindow();
++  if (platform === "linux")
++    return import("./X11SnapShot.ts").then(({ isX11CaptureSession, x11ActiveWindow }) =>
++      isX11CaptureSession(platform) ? x11ActiveWindow() : undefined,
++    );
+   return Promise.resolve(undefined);
+ }
+diff --git a/apps/desktop/src/snapShot/DesktopSnapShot.ts b/apps/desktop/src/snapShot/DesktopSnapShot.ts
+index b3d75754..e08f1c94 100644
+--- a/apps/desktop/src/snapShot/DesktopSnapShot.ts
++++ b/apps/desktop/src/snapShot/DesktopSnapShot.ts
+@@ -82,6 +82,11 @@ import {
+ import * as MacPermissions from "../permissions/MacPermissions.ts";
+ import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
+ import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
++import {
++  captureX11WindowSnapshot,
++  isX11CaptureSession,
++  startX11ModifierPairShortcutProcess,
++} from "./X11SnapShot.ts";
+ 
+ import {
+   boundedSnapShotString,
+@@ -304,7 +309,11 @@ type SnapShotSystemAnimationSettings = Pick<
+ 
+ function captureMode(platform: NodeJS.Platform): DesktopSnapShotState["mode"] {
+   if (platform === "linux")
+-    return isWaylandSession(platform, process.env) ? "portal" : "unavailable";
++    return isWaylandSession(platform, process.env)
++      ? "portal"
++      : isX11CaptureSession(platform, process.env)
++        ? "direct"
++        : "unavailable";
+   return platform === "darwin" || platform === "win32" ? "direct" : "unavailable";
+ }
+ 
+@@ -506,6 +515,11 @@ async function captureSource({
+         snapShotThumbnailSize(active),
+       ));
+       imageTempReady = true;
++    } else if (mode === "direct" && platform === "linux") {
++      if (!active) {
++        throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
++      }
++      ({ source, png } = await captureX11WindowSnapshot(active, snapShotThumbnailSize(active)));
+     } else if (mode === "direct") {
+       if (!active) {
+         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
+@@ -704,7 +718,7 @@ async function showCaptureFeedback(
+   destinationWindowBounds?: Electron.Rectangle,
+ ): Promise<boolean> {
+   // Wayland does not let this client position overlays on another app's window.
+-  if (platform === "linux") return false;
++  if (platform === "linux" && isWaylandSession(platform, process.env)) return false;
+   const bounds = snapShotFlashBounds(active, platform);
+   const animationsEnabled =
+     settings.snapShotAnimations &&
+@@ -864,7 +878,9 @@ export const make = Effect.gen(function* () {
+   ) =>
+     environment.platform === "darwin"
+       ? startMacModifierPairShortcutProcess(modifier, onTrigger, onFailure)
+-      : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
++      : environment.platform === "linux"
++        ? startX11ModifierPairShortcutProcess(modifier, onTrigger, onFailure)
++        : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
+ 
+   const releaseShortcut = () => {
+     shortcutGeneration++;
+@@ -1198,7 +1214,7 @@ export const make = Effect.gen(function* () {
+         message:
+           mode === "unavailable"
+             ? environment.platform === "linux"
+-              ? "SnapShots require a Wayland session. X11 capture is not supported."
++              ? "SnapShots require a Wayland session or the X11 capture helper."
+               : "SnapShots are not supported on this platform."
+             : null,
+       });
+diff --git a/apps/desktop/src/snapShot/X11SnapShot.ts b/apps/desktop/src/snapShot/X11SnapShot.ts
+new file mode 100644
+index 00000000..a7ac1251
+--- /dev/null
++++ b/apps/desktop/src/snapShot/X11SnapShot.ts
+@@ -0,0 +1,186 @@
++// @effect-diagnostics globalTimers:off -- Child-process deadlines run at a native callback boundary outside Effect fibers.
++// @effect-diagnostics nodeBuiltinImport:off -- This platform boundary drives the X11 capture helper with Node.
++
++/**
++ * X11 SnapShots (e.g. XFCE): upstream only supports Wayland desktops on Linux. On X11 the app
++ * runs in "direct" mode like Windows - an Electron global shortcut, positioned flash/animation
++ * overlays and screen-bounds accessibility matching - with the `t3-x11-snap-shot` helper finding,
++ * capturing and watching modifier pairs for the focused window. The helper's path comes from
++ * T3CODE_X11_CAPTURE_HELPER_PATH, set by the package's launcher.
++ */
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFSP from "node:fs/promises";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import type { SnapShotModifier } from "@t3tools/contracts";
++import * as Electron from "electron";
++import * as Schema from "effect/Schema";
++
++import type { ActiveWindow } from "./ActiveWindow.ts";
++import { isWaylandSession } from "./snapShot.ts";
++
++const HELPER_TIMEOUT_MS = 15_000;
++const MAX_PNG_BYTES = 32 * 1024 * 1024;
++
++const Bounds = Schema.Struct({
++  x: Schema.Int,
++  y: Schema.Int,
++  width: Schema.Int.check(Schema.isGreaterThan(0)),
++  height: Schema.Int.check(Schema.isGreaterThan(0)),
++});
++const decodeActive = Schema.decodeUnknownSync(
++  Schema.fromJsonString(
++    Schema.NullOr(
++      Schema.Struct({
++        id: Schema.Int,
++        title: Schema.String,
++        appName: Schema.String,
++        appIdentifier: Schema.String,
++        processId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
++        bounds: Bounds,
++      }),
++    ),
++  ),
++);
++
++export function x11CaptureHelperPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
++  return env.T3CODE_X11_CAPTURE_HELPER_PATH?.trim() || undefined;
++}
++
++export function isX11CaptureSession(
++  platform: NodeJS.Platform,
++  env: NodeJS.ProcessEnv = process.env,
++): boolean {
++  return (
++    platform === "linux" &&
++    !isWaylandSession(platform, env) &&
++    Boolean(env.DISPLAY) &&
++    x11CaptureHelperPath(env) !== undefined
++  );
++}
++
++function helper(): string {
++  const path = x11CaptureHelperPath();
++  if (!path) throw new Error("The X11 capture helper is missing from this build.");
++  return path;
++}
++
++function run(args: string[]): Promise<string> {
++  return new Promise((resolve, reject) => {
++    NodeChildProcess.execFile(
++      helper(),
++      args,
++      { timeout: HELPER_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" },
++      (error, stdout, stderr) => {
++        if (error) reject(new Error(stderr.trim() || "The X11 capture helper did not respond."));
++        else resolve(stdout);
++      },
++    );
++  });
++}
++
++export async function x11ActiveWindow(): Promise<ActiveWindow | undefined> {
++  const window = decodeActive((await run(["active"])).trim());
++  if (!window) return undefined;
++  return {
++    platform: "linux",
++    id: window.id,
++    title: window.title,
++    bounds: window.bounds,
++    owner: {
++      name: window.appName,
++      processId: window.processId,
++      // No file icon lookup: Linux executables only resolve to a generic MIME icon
++      path: "",
++    },
++  };
++}
++
++export async function captureX11WindowSnapshot(
++  active: ActiveWindow,
++  maxSize: Electron.Size,
++): Promise<{ readonly source: { readonly name: string }; readonly png: Buffer }> {
++  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-x11-capture-"));
++  try {
++    const output = NodePath.join(directory, "capture.png");
++    await run(["capture", String(active.id), output]);
++    const stat = await NodeFSP.stat(output);
++    if (!stat.isFile() || stat.size > MAX_PNG_BYTES) throw new Error("Invalid window screenshot.");
++    const captured = await NodeFSP.readFile(output);
++    const image = Electron.nativeImage.createFromBuffer(captured);
++    if (image.isEmpty()) throw new Error("The window screenshot is empty.");
++    const { width, height } = image.getSize();
++    const scale = Math.min(maxSize.width / width, maxSize.height / height, 1);
++    const png =
++      scale < 1
++        ? image
++            .resize({
++              width: Math.max(1, Math.round(width * scale)),
++              height: Math.max(1, Math.round(height * scale)),
++              quality: "best",
++            })
++            .toPNG()
++        : captured;
++    return { source: { name: active.title.trim() || active.owner.name.trim() || "Window" }, png };
++  } finally {
++    await NodeFSP.rm(directory, { recursive: true, force: true });
++  }
++}
++
++/** Same contract as startGlobalShiftShortcutProcess: resolves with a stop function once ready. */
++export function startX11ModifierPairShortcutProcess(
++  modifier: SnapShotModifier,
++  onTrigger: () => void,
++  onFailure: (error: Error) => void,
++): Promise<() => void> {
++  return new Promise((resolve, reject) => {
++    let child: NodeChildProcess.ChildProcess;
++    try {
++      child = NodeChildProcess.spawn(helper(), ["watch-pair", modifier], {
++        stdio: ["ignore", "pipe", "pipe"],
++      });
++    } catch (error) {
++      reject(error instanceof Error ? error : new Error(String(error)));
++      return;
++    }
++    let ready = false;
++    let stopped = false;
++    let stderr = "";
++    let buffered = "";
++    const stop = () => {
++      if (stopped) return;
++      stopped = true;
++      child.kill();
++    };
++    const fail = (error: Error) => {
++      if (stopped) return;
++      stop();
++      if (ready) onFailure(error);
++      else reject(error);
++    };
++    child.stderr?.setEncoding("utf8");
++    child.stderr?.on("data", (chunk: string) => {
++      if (stderr.length < 4_096) stderr += chunk;
++    });
++    child.stdout?.setEncoding("utf8");
++    child.stdout?.on("data", (chunk: string) => {
++      buffered += chunk;
++      let newline: number;
++      while ((newline = buffered.indexOf("\n")) >= 0) {
++        const line = buffered.slice(0, newline).trim();
++        buffered = buffered.slice(newline + 1);
++        if (line === "ready" && !ready) {
++          ready = true;
++          resolve(stop);
++        } else if (line === "trigger" && ready && !stopped) {
++          onTrigger();
++        }
++      }
++    });
++    child.once("error", (error) => fail(error));
++    child.once("exit", () =>
++      fail(new Error(stderr.trim() || "The X11 shortcut watcher stopped unexpectedly.")),
++    );
++  });
++}

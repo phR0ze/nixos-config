@@ -18,7 +18,6 @@ fi
 # Determine the emoji based on the calling script's name
 case "$emoji" in
   claude) emoji="💥" ;;
-  gemini) emoji="⚙️" ;;
   oc) emoji="⚙️" ;;
   vim) emoji="✨" ;;
   mac) emoji="🖥️" ;;
