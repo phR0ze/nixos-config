@@ -37,6 +37,16 @@
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
 #
+# ### Theme
+# `theme.files` are custom themes copied (T3 Code ignores symlinked theme files) to every user's
+# ~/.t3/userdata/themes/<id>.json, where the server publishes them to its clients. `theme.id`
+# becomes the policy's `settings.defaultTheme`, which each client applies once per change: picking
+# another theme in the app still wins. It only themes this machine's server - a client connected to
+# another host gets that host's theme.
+# - Theme file format: `name`, `appearance` and `canvas`/`accent` seeds T3 Code derives a palette
+#   from, plus optional `colors` overrides (see themes/tokyo-night.json, Tokyo Night Storm)
+# - Try a theme live before committing it: `t3 theme set ./my-theme.json`, `t3 theme clear` to undo
+#
 # ### Server
 # Upstream's `t3 service install` downloads its own prebuilt T3 Code into ~/.t3 and updates itself,
 # bypassing this build, so don't use it. `server.enable` instead declares a systemd user service
@@ -71,6 +81,9 @@ let
     acpRegistry = { driver = "acpRegistry"; title = "ACP Registry agents (installed by T3 Code)"; };
   };
   enabledHarnesses = lib.filterAttrs (name: _: cfg.harnesses.${name}.enable) harnessDefs;
+
+  # Themes shipped with T3 Code; custom theme ids may not reuse them
+  builtInThemes = [ "t3-chat" "grove" "ocean" "ember" "iris" ];
 in
 {
   options = {
@@ -155,6 +168,25 @@ in
         };
       };
 
+      # See the header's Theme section
+      theme = {
+        id = lib.mkOption {
+          description = ''
+            Default theme: `""` for the stock theme, a built-in (${lib.concatStringsSep ", " builtInThemes})
+            or a `theme.files` id; null leaves it to the app
+          '';
+          type = nullOr str;
+          default = "tokyo-night";
+        };
+
+        files = lib.mkOption {
+          description = "Custom themes by id, copied to ~/.t3/userdata/themes/<id>.json";
+          type = attrsOf path;
+          default = { tokyo-night = ./themes/tokyo-night.json; };
+          defaultText = lib.literalExpression "{ tokyo-night = ./themes/tokyo-night.json; }";
+        };
+      };
+
       server = {
         enable = lib.mkEnableOption "Run the T3 Code server (`t3 serve`) as the admin's user service";
 
@@ -199,6 +231,20 @@ in
           assertion = enabledHarnesses != { };
           message = "apps.dev.t3code needs at least one apps.dev.t3code.harnesses.<name>.enable";
         }
+        # T3 Code accepts any defaultTheme string and silently never applies an unknown one
+        {
+          assertion = cfg.theme.id == null || cfg.theme.id == ""
+            || lib.elem cfg.theme.id builtInThemes || cfg.theme.files ? ${cfg.theme.id};
+          message = "apps.dev.t3code.theme.id \"${toString cfg.theme.id}\" must be \"\", a built-in "
+            + "theme (${lib.concatStringsSep ", " builtInThemes}) or an apps.dev.t3code.theme.files id";
+        }
+        # The id rules T3 Code's theme watcher enforces, otherwise it skips the file
+        {
+          assertion = lib.all (id: builtins.match "[a-z0-9][a-z0-9-]{0,47}" id != null
+            && !(lib.elem id ([ "system" "light" "dark" ] ++ builtInThemes))) (lib.attrNames cfg.theme.files);
+          message = "apps.dev.t3code.theme.files ids must be lowercase letters, digits and hyphens "
+            + "(max 48) and not a built-in theme or system/light/dark";
+        }
       ];
 
       # Install supporting packages
@@ -209,7 +255,7 @@ in
           cfg.harnesses.${name}.package
       ) enabledHarnesses);
 
-      environment.etc."t3code/policy.json".text = builtins.toJSON {
+      environment.etc."t3code/policy.json".text = builtins.toJSON ({
         schemaVersion = 1;
         organization = "NixOS";                         # Shown in Settings as "Managed by NixOS"
         limits = {
@@ -220,7 +266,16 @@ in
         } // lib.optionalAttrs (enabledHarnesses != { }) {
           providers.allowedDrivers = lib.mapAttrsToList (_: def: def.driver) enabledHarnesses;
         };
-      };
+      } // lib.optionalAttrs (cfg.theme.id != null) {
+        settings.defaultTheme = { value = cfg.theme.id; locked = false; };
+      });
+
+      # Real files, not links: T3 Code opens theme files with O_NOFOLLOW. 0700 matches what T3 Code
+      # gives ~/.t3/userdata when it creates it first.
+      files.user = lib.mapAttrs' (id: src: lib.nameValuePair ".t3/userdata/themes/${id}.json" {
+        copy = src;
+        dirmode = "0700";
+      }) cfg.theme.files;
 
       environment.sessionVariables = lib.mkIf (!cfg.policy.telemetry) {
         T3CODE_TELEMETRY_ENABLED = "false";
