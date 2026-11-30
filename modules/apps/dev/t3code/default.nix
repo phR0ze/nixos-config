@@ -19,12 +19,20 @@
 # The T3 Code package's own enableClaude/enableCodex/... flags stay off: they prefix nixpkgs'
 # builds onto its PATH, which would shadow this repo's claude/opencode.
 #
-# ### Telemetry and updates
-# Turned off machine-wide with a managed policy at /etc/t3code/policy.json, which the T3 Code
+# ### Managed policy
+# `policy.*` is written to the machine-wide /etc/t3code/policy.json `limits`, which the T3 Code
 # server enforces for the desktop app, the `t3` CLI and the background service alike, and which
-# users can't override. `T3CODE_TELEMETRY_ENABLED=false` is also exported as a fallback.
-# - `limits.telemetry = false`: no product usage events (ingest.t3.codes/PostHog) or relay traces
-# - `limits.updates.mode = "off"`: never check for updates; nix manages the version
+# users can't override. Defaults lock T3 Code down to a local desktop app:
+# - `telemetry = false`: no product usage events (ingest.t3.codes/PostHog) or relay traces.
+#   `T3CODE_TELEMETRY_ENABLED=false` is also exported as a fallback
+# - `updates = "off"`: never check for updates; nix manages the version
+# - `clients`: only the desktop app, plus whatever `server.enable` needs to accept (see option)
+# - `connect = false`: no T3 Connect cloud relay into this machine
+# - `previewTunnel = false`: no client reaches this machine's loopback ports through previews
+# - `webhookTasks = false`: no inbound webhook-triggered agent runs
+# - `browserCookieImport = false`: never read the keyring's Chromium key or browser cookies
+# `clients` and `connect` only limit what this machine's server accepts: the desktop app can still
+# pair with and drive a T3 Code server on another host.
 #
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
@@ -85,6 +93,68 @@ in
         });
       }) harnessDefs;
 
+      # Each maps to the same-named key in the managed policy's `limits` (see the header)
+      policy = {
+        telemetry = lib.mkOption {
+          description = "Allow product analytics and T3 Connect relay traces";
+          type = bool;
+          default = false;
+        };
+
+        updates = lib.mkOption {
+          description = ''
+            Self-update mode: `auto` checks and installs when a user asks, `off` never checks
+          '';
+          type = enum [ "auto" "off" ];
+          default = "off";
+        };
+
+        clients = lib.mkOption {
+          description = ''
+            Clients this machine's T3 Code server accepts, or null for no restriction:
+            `desktop` (the desktop app's own backend), `local-browser` (a loopback-only server
+            opened in a browser here) and `remote` (anything off this machine: LAN, Tailscale,
+            pairing links, T3 Connect). The default also admits what `server.enable` runs as:
+            `remote` with `server.lan`, `local-browser` without.
+          '';
+          type = nullOr (nonEmptyListOf (enum [ "desktop" "local-browser" "remote" ]));
+          default = [ "desktop" ]
+            ++ lib.optional cfg.server.enable (if cfg.server.lan then "remote" else "local-browser");
+          defaultText = lib.literalExpression ''
+            [ "desktop" ] ++ lib.optional cfg.server.enable
+              (if cfg.server.lan then "remote" else "local-browser")
+          '';
+        };
+
+        connect = lib.mkOption {
+          description = "Allow T3 Connect, the hosted relay that reaches this machine remotely";
+          type = bool;
+          default = false;
+        };
+
+        previewTunnel = lib.mkOption {
+          description = "Allow the preview tunnel, which lets clients reach this machine's loopback ports";
+          type = bool;
+          default = false;
+        };
+
+        webhookTasks = lib.mkOption {
+          description = "Allow scheduled tasks to be triggered by inbound webhooks";
+          type = bool;
+          default = false;
+        };
+
+        browserCookieImport = lib.mkOption {
+          description = ''
+            Allow the desktop app to import cookies from local browsers into its preview browser
+            (reads Chromium's cookie key from the keyring); agents driving the preview would then
+            act with those logins
+          '';
+          type = bool;
+          default = false;
+        };
+      };
+
       server = {
         enable = lib.mkEnableOption "Run the T3 Code server (`t3 serve`) as the admin's user service";
 
@@ -143,14 +213,18 @@ in
         schemaVersion = 1;
         organization = "NixOS";                         # Shown in Settings as "Managed by NixOS"
         limits = {
-          telemetry = false;
-          updates.mode = "off";
+          inherit (cfg.policy) telemetry connect previewTunnel webhookTasks browserCookieImport;
+          updates.mode = cfg.policy.updates;
+        } // lib.optionalAttrs (cfg.policy.clients != null) {
+          inherit (cfg.policy) clients;
         } // lib.optionalAttrs (enabledHarnesses != { }) {
           providers.allowedDrivers = lib.mapAttrsToList (_: def: def.driver) enabledHarnesses;
         };
       };
 
-      environment.sessionVariables.T3CODE_TELEMETRY_ENABLED = "false";
+      environment.sessionVariables = lib.mkIf (!cfg.policy.telemetry) {
+        T3CODE_TELEMETRY_ENABLED = "false";
+      };
     })
 
     (lib.mkIf (cfg.enable && cfg.harnesses.claude.enable) {
@@ -167,6 +241,12 @@ in
           assertion = cfg.server.user != null;
           message = "apps.dev.t3code.server.user must be set when apps.dev.t3code.server.enable is enabled";
         }
+        # The server refuses to start in an auth mode the policy's clients don't admit
+        (let needed = if cfg.server.lan then "remote" else "local-browser"; in {
+          assertion = cfg.policy.clients == null || lib.elem needed cfg.policy.clients;
+          message = "apps.dev.t3code.policy.clients must include \"${needed}\" for the server "
+            + "(server.lan = ${lib.boolToString cfg.server.lan}), or T3 Code refuses to start";
+        })
       ];
 
       # Start the user manager at boot so the server runs without anyone logged in
@@ -180,7 +260,7 @@ in
         unitConfig.ConditionUser = toString cfg.server.user;
         # Agents need the user's tools: claude/opencode, git, systemd-run, sudo wrappers
         path = [ "/run/wrappers" "/etc/profiles/per-user/${toString cfg.server.user}" "/run/current-system/sw" ];
-        environment.T3CODE_TELEMETRY_ENABLED = "false";
+        environment = lib.optionalAttrs (!cfg.policy.telemetry) { T3CODE_TELEMETRY_ENABLED = "false"; };
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " ([
             "${t3code}/bin/t3" "serve"
