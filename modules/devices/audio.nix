@@ -21,10 +21,11 @@ in
         type = types.bool;
         default = true;
         description = ''
-          Keep HDMI outputs open instead of letting WirePlumber suspend them after 5 idle seconds.
-          A TV/soundbar (especially over ARC/eARC) needs a few seconds to re-lock onto the audio
-          stream every time it resumes, swallowing the start of whatever plays next, e.g. the
-          first seconds after every unpause. May keep some soundbars from auto-standby.
+          Keep HDMI outputs streaming silence when idle. A TV/soundbar (especially over ARC/eARC)
+          needs a few seconds to re-lock onto the audio stream whenever it stops, swallowing the
+          start of whatever plays next, e.g. the first seconds after every unpause. Both halves
+          are needed: not suspending alone still pauses the device when idle, which stops the
+          stream just the same. May keep some soundbars from auto-standby.
         '';
       };
     };
@@ -51,7 +52,10 @@ in
     (lib.mkIf (cfg.enable && cfg.hdmiKeepAwake) {
       services.pipewire.wireplumber.extraConfig."50-hdmi-keep-awake"."monitor.alsa.rules" = [{
         matches = [ { "node.name" = "~alsa_output.*hdmi.*"; } ];
-        actions.update-props."session.suspend-timeout-seconds" = 0;
+        actions.update-props = {
+          "session.suspend-timeout-seconds" = 0;  # WirePlumber: don't close the device when idle
+          "node.pause-on-idle" = false;           # PipeWire: keep feeding it silence when idle
+        };
       }];
     })
 
