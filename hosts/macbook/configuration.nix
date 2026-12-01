@@ -8,6 +8,13 @@ let
   # dGPU power savings vs HDMI/USB-C video toggle - mutually exclusive modes, boot-only (not
   # hot-toggleable). See README.md "dGPU power saving vs HDMI/USB-C video" for full details.
   dgpuPowerSave = false;
+
+  # TEMP: old shim kernel and nixos-hardware pin, to deploy T3 Code without compiling the new t2
+  # kernel. `git revert` this commit to go back to the upstream kernel from 1b1c4fdb.
+  t2Kernel = import ./linux-t2.nix {
+    inherit pkgs;
+    nixos-hardware = inputs.nixos-hardware;
+  };
 in
 {
   imports = [
@@ -32,6 +39,7 @@ in
     host.desktop.xfce.develop = true;
     host.resolution = { x = 1920; y = 1200; } ;
     system.x11.xft.dpi = lib.mkForce 120;
+    boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor t2Kernel);
 
     # Fix default power governor to run at a lower frequency and boost as needed
     powerManagement.cpuFreqGovernor = "schedutil";
