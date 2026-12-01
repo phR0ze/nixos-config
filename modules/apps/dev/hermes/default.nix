@@ -27,8 +27,10 @@
 # settings panes, `hermes setup` - is kept. Removing a key here leaves its last value on disk.
 # - Secrets (API keys) don't belong in `settings`; it lands in the Nix store
 # - `skins` are copied to ~/.hermes/skins/<name>.yaml and `skin` sets `display.skin`, which themes
-#   the CLI, the TUI and the desktop app (Settings -> Appearance lists skins next to its themes).
-#   Picking another theme in the app lasts until the next activation or login puts `skin` back.
+#   the CLI and the TUI. The desktop app lists skins in Settings -> Appearance, but `display.skin`
+#   is only its fallback: any theme picked in the app (first-run setup's accent pick included) is
+#   kept in its own storage (~/.config/Hermes) and wins. Pick the skin there once, or run
+#   `/skin <name>` in a desktop chat.
 # - Skin format: see website/docs/user-guide/features/skins.md upstream; skins/tokyo-night.yaml is
 #   Tokyo Night Storm, matching T3 Code's theme
 #
@@ -91,9 +93,24 @@ in
       categories = "Development";
     };
 
-    apps.dev.hermes.settings = lib.mkIf (cfg.skin != null) {
-      display.skin = lib.mkDefault cfg.skin;
-    };
+    apps.dev.hermes.settings = lib.mkMerge [
+      {
+        # Skip the desktop's first-run setup chat: its accent pick is saved in the app's own
+        # storage and would override `display.skin` (see the header's Declarative config section)
+        onboarding.run = lib.mkDefault false;
+        onboarding.profile_build = lib.mkDefault "off";   # No "build a profile" offer on first message
+
+        # No local usage metrics collected or uploaded to Nous. `offer_version` (OFFER_VERSION in
+        # hermes_cli/observability/shared_metrics_consent.py) marks the "No thanks" as answered;
+        # without it the desktop keeps showing its "Share usage stats?" strip. Bump it if Hermes does.
+        telemetry.shared_metrics.enabled = lib.mkDefault false;
+        telemetry.shared_metrics.send = lib.mkDefault false;
+        telemetry.shared_metrics.offer_version = lib.mkDefault 2;
+      }
+      (lib.mkIf (cfg.skin != null) {
+        display.skin = lib.mkDefault cfg.skin;
+      })
+    ];
 
     # 0700 matches what Hermes gives ~/.hermes when it creates it first
     files.user = lib.mapAttrs' (name: src: lib.nameValuePair ".hermes/skins/${name}.yaml" {
