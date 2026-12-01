@@ -177,6 +177,7 @@ in
           "bit.ly"
           "farspire.top"
           "cache.soopy.moe" # t2linux nix binary cache
+          "hf.co" # Hugging Face model CDN (e.g. T3 Code voice models)
         ];
         example = [ "bit.ly" "*.example.com" ];
         description = ''
