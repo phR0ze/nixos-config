@@ -1,0 +1,31 @@
+# Tokyo Night Storm, the same palette as modules/apps/dev/t3code/themes/tokyo-night.json. Hermes
+# skins theme the CLI/TUI; the desktop app derives its palette from `background`, `ui_text`,
+# `ui_accent`, `ui_border`, `banner_dim`, `ui_error` and `completion_menu_bg`.
+name: tokyo-night
+description: Tokyo Night Storm
+colors:
+  background: "#24283b"
+  ui_text: "#c0caf5"
+  ui_border: "#3b4261"
+  banner_border: "#7aa2f7"
+  banner_title: "#7aa2f7"
+  banner_accent: "#bb9af7"
+  banner_dim: "#737aa2"
+  banner_text: "#c0caf5"
+  ui_accent: "#7aa2f7"
+  ui_label: "#7dcfff"
+  ui_ok: "#9ece6a"
+  ui_error: "#f7768e"
+  ui_warn: "#e0af68"
+  prompt: "#c0caf5"
+  input_rule: "#3b4261"
+  response_border: "#7aa2f7"
+  session_label: "#7dcfff"
+  session_border: "#565f89"
+  status_bar_bg: "#1f2335"
+  voice_status_bg: "#1f2335"
+  selection_bg: "#2e3c64"
+  completion_menu_bg: "#1f2335"
+  completion_menu_current_bg: "#2e3c64"
+  completion_menu_meta_bg: "#1f2335"
+  completion_menu_meta_current_bg: "#2e3c64"
