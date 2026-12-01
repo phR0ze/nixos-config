@@ -8,13 +8,6 @@ let
   # dGPU power savings vs HDMI/USB-C video toggle - mutually exclusive modes, boot-only (not
   # hot-toggleable). See README.md "dGPU power saving vs HDMI/USB-C video" for full details.
   dgpuPowerSave = false;
-
-  # t2 kernel with a patch set that applies to the current nixpkgs kernel - nixos-hardware's own
-  # pinned set no longer does. See linux-t2.nix for the full rationale and how to drop it.
-  t2Kernel = import ./linux-t2.nix {
-    inherit pkgs;
-    nixos-hardware = inputs.nixos-hardware;
-  };
 in
 {
   imports = [
@@ -25,18 +18,20 @@ in
   ];
 
   config = {
-    # Override the apple-t2 module's own kernelPackages, see `t2Kernel` above
-    boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor t2Kernel);
+    # T2 binary caches, queried alongside cache.nixos.org. Hits only when they built against the same
+    # nixpkgs rev as this flake, otherwise the t2 kernel compiles locally.
+    nix.settings = {
+      substituters = [ "https://t2linux.cachix.org" "https://cache.soopy.moe" ];
+      trusted-public-keys = [
+        "t2linux.cachix.org-1:P733c5Gt1qTcxsm+Bae0renWnT8OLs0u9+yfaK2Bejw="
+        "cache.soopy.moe-1:0RZVsQeR+GOh0VQI9rvnHz55nVXkFardDqfm4+afjPo="
+      ];
+    };
 
     host.boot.efi = true;
     host.desktop.xfce.develop = true;
     host.resolution = { x = 1920; y = 1200; } ;
-    system.x11.xft.dpi = lib.mkForce 120;         # Increase the default DPI size
-
-    # UHD 630 iGPU is always present; the AMD Baffin dGPU is only driven in the default mode - in
-    # `dgpuPowerSave` it gets powered off below, so loading amdgpu early would be pointless
-    devices.gpu.intel.enable = true;
-    devices.gpu.amd.enable = !dgpuPowerSave;
+    system.x11.xft.dpi = lib.mkForce 120;
 
     # Fix default power governor to run at a lower frequency and boost as needed
     powerManagement.cpuFreqGovernor = "schedutil";
@@ -50,8 +45,8 @@ in
     # the real (WiFi) connection is fine. Leave it unmanaged so NM stops trying to activate it.
     networking.networkmanager.unmanaged = [ "interface-name:enp2s0f1u1" ];
 
-    virtualization.podman.enable = true;
-    virtualization.qemu.host.enable = true;
+    devices.gpu.intel.enable = true;
+    devices.gpu.amd.enable = !dgpuPowerSave;
 
     # Forces the Intel iGPU primary - nixos-hardware writes the apple-gmux force_igd modprobe conf
     hardware.apple-t2.enableIGPU = dgpuPowerSave;
@@ -88,15 +83,12 @@ in
        ID_INPUT_TOUCHPAD_INTEGRATION=internal
     '';
 
-    nix.settings = {
-      trusted-substituters = [ "https://t2linux.cachix.org" "https://cache.soopy.moe" ];
-      trusted-public-keys = [
-        "t2linux.cachix.org-1:P733c5Gt1qTcxsm+Bae0renWnT8OLs0u9+yfaK2Bejw="
-        "cache.soopy.moe-1:0RZVsQeR+GOh0VQI9rvnHz55nVXkFardDqfm4+afjPo="
-      ];
-    };
+    # Additional app configuration
+    virtualization.podman.enable = true;
+    virtualization.qemu.host.enable = true;
 
     apps.media.obs.enable = true;
+    apps.dev.t3code.enable = true;
     apps.network.rustdesk.autostart = false;
 
     environment.systemPackages = [
