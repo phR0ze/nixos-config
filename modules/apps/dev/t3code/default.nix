@@ -37,6 +37,11 @@
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
 #
+# ### Thread auto settle
+# `autoSettleAfterDays` replaces upstream's 7 day default for settling idle threads out of the
+# sidebar; null (the default here) never auto settles. It's an unlocked policy default, so a value
+# chosen in the app (globally or per project) overrides it.
+#
 # ### Theme
 # `theme.files` are custom themes copied (T3 Code ignores symlinked theme files) to every user's
 # ~/.t3/userdata/themes/<id>.json, where the server publishes them to its clients. `theme.id`
@@ -168,6 +173,16 @@ in
         };
       };
 
+      autoSettleAfterDays = lib.mkOption {
+        description = ''
+          Days of inactivity before T3 Code settles a thread out of the sidebar, or null to never
+          auto settle. Becomes the policy's unlocked `settings.sidebarAutoSettleAfterDays` default
+          (upstream's is 7), so a value picked in the app or per project still wins.
+        '';
+        type = nullOr (ints.between 1 90);
+        default = null;
+      };
+
       # See the header's Theme section
       theme = {
         id = lib.mkOption {
@@ -266,8 +281,11 @@ in
         } // lib.optionalAttrs (enabledHarnesses != { }) {
           providers.allowedDrivers = lib.mapAttrsToList (_: def: def.driver) enabledHarnesses;
         };
-      } // lib.optionalAttrs (cfg.theme.id != null) {
-        settings.defaultTheme = { value = cfg.theme.id; locked = false; };
+        settings = {
+          sidebarAutoSettleAfterDays = { value = cfg.autoSettleAfterDays; locked = false; };
+        } // lib.optionalAttrs (cfg.theme.id != null) {
+          defaultTheme = { value = cfg.theme.id; locked = false; };
+        };
       });
 
       # Real files, not links: T3 Code opens theme files with O_NOFOLLOW. 0700 matches what T3 Code
