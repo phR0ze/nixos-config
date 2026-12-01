@@ -36,7 +36,7 @@ just creating that directory.
 
 **Isolated hosts**: an empty `hosts/<name>/.isolated` marker skips every root layer - `args.nix`,
 `args.dec.yaml` and the root `secrets.enc.yaml` merge - so the host must be self-contained. Pair
-with a dedicated sops age key in `.sops.yaml`. Examples: `hosts/vps1`, `hosts/vm-vps1`.
+with a dedicated sops age key in `.sops.yaml`. Examples: `hosts/vps1`, `hosts/vps2`, `hosts/vm-vps1`.
 
 ## Networking: networkd + NetworkManager (`modules/devices/network.nix`)
 
@@ -56,13 +56,15 @@ with a dedicated sops age key in `.sops.yaml`. Examples: `hosts/vps1`, `hosts/vm
 ## Args Composition (`mergeArgs` in `flake.nix`, low -> high)
 
 1. `args.nix` 2. `args.dec.yaml` 3. `hosts/<name>/args.nix` 4. `hosts/<name>/args.dec.yaml`,
-then `hostname` and `git.comment` are always set by `flake.nix` itself. Result is passed as
-`specialArgs = { args f inputs }`.
+then `host.name` and `host.git.comment` are always set by `flake.nix` itself. Result is passed as
+`specialArgs = { args f inputs }`. `f` is the helper library in `funcs/` (`fromYAML`,
+`getSvcValue`, `getSvcFunc`, `mkIfElse`, container/caddy helpers) - check it before writing one.
 
 Always merge with `lib.recursiveUpdate` - a top-level `//` silently clobbers nested attrsets.
 
-A flake input only one host needs is declared unconditionally in `flake.nix` and referenced
-conditionally in `mkHost` (see `macbook` / `nixos-hardware`).
+A flake input only one host needs is declared unconditionally in `flake.nix` and referenced via
+`inputs` in that host's own `configuration.nix` (see `hosts/macbook` / `nixos-hardware`); `mkHost`
+stays identical for every host.
 
 ## Modules
 
@@ -81,7 +83,8 @@ host. Consequently:
   ```
   The receiving option must be nullable/empty by default, with the real requirement as an
   enable-gated assertion in the module. Host-specific service values not in `host.*` come from
-  `f.getServiceAttr "<ns>.<name>.<field>"`.
+  `let arg = f.getSvcFunc "<ns>.<name>" cfg.services; in ... = arg "<field>";` (an `mkIf` that
+  drops unset fields), or `f.getSvcValue "<ns>.<name>.<field>" cfg.services` for the raw value.
 - Option-specific custom package builds go in `package.nix` beside the module (`default.nix` is the
   option definition); general ones in `packages/<name>/`, wired up in `modules/nixpkgs.nix`.
 
@@ -99,7 +102,7 @@ module, turning on a coherent set of features. Hosts activate them in `config`.
   `layers/default.nix`).
 
 **Migration in progress**: `layers/console/*` uses this model. `layers/{xfce,plasma,budgie,bundles}`
-are old-style (ungated config imported via bundles) - convert them as you touch them; `bundles/`
+are old-style (ungated config imported via bundles) - convert them as you touch them; `layers/bundles/`
 goes away. `layers/iso.nix` is the deliberate exception (imported directly by `flake.nix` for ISO
 builds). `clu install`'s picker (`lib/install`) still greps for `# - Directly installable:` markers
 and imports file paths; it needs to switch to setting `enable` as layers migrate.
