@@ -19,6 +19,7 @@ let
           <property name="hibernate-button-action" type="uint" value="2"/>
           <property name="battery-button-action" type="uint" value="1"/>
           <property name="dpms-enabled" type="bool" value="${f.boolToStr cfg.manageDisplayPower}"/>
+          <property name="general-notification" type="bool" value="${f.boolToStr cfg.statusNotifications}"/>
         </property>
       </channel>
     '');
@@ -35,6 +36,14 @@ in
         type = types.bool;
         default = false;
         description = "Enable xfce display power management i.e. dpms";
+      };
+      statusNotifications = lib.mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Show a notification on every battery state change (charging, discharging, fully charged).
+          Critical/low battery warnings are shown regardless.
+        '';
       };
     };
   };
