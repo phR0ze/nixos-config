@@ -27,12 +27,19 @@
 # settings panes, `hermes setup` - is kept. Removing a key here leaves its last value on disk.
 # - Secrets (API keys) don't belong in `settings`; it lands in the Nix store
 # - `skins` are copied to ~/.hermes/skins/<name>.yaml and `skin` sets `display.skin`, which themes
-#   the CLI and the TUI. The desktop app lists skins in Settings -> Appearance, but `display.skin`
-#   is only its fallback: any theme picked in the app (first-run setup's accent pick included) is
-#   kept in its own storage (~/.config/Hermes) and wins. Pick the skin there once, or run
-#   `/skin <name>` in a desktop chat.
+#   the CLI and the TUI
 # - Skin format: see website/docs/user-guide/features/skins.md upstream; skins/tokyo-night.yaml is
 #   Tokyo Night Storm, matching T3 Code's theme
+#
+# The desktop app keeps its display preferences (theme, light/dark mode, layout, tips and tours
+# seen) in ~/.hermes/ui-preferences.json, mirrored into its localStorage; `display.skin` is only
+# its fallback when that file has no theme. `uiPreferences` sets keys in that file on each
+# activation and login through Hermes's own writer (hermes_cli/ui_preferences.py: per-key merge
+# under its lock, so open windows follow within seconds), and `skin` also sets the desktop theme
+# key there. Keys not set here are left alone. A theme picked in the app lasts until the next
+# activation or login puts it back; set `uiPreferences."hermes-desktop-theme-v2" = null` to stop.
+# - Keys are the app's localStorage names (`hermes.desktop.*`, `hermes-desktop-*`); values are
+#   strings. Read ~/.hermes/ui-preferences.json after changing something in the app to find one
 #
 # ### Bumping
 # Point `hermes-agent.url` in flake.nix at a new release tag's commit and run `nix flake lock`.
@@ -43,6 +50,18 @@ let
   cfg = config.apps.dev.hermes;
   settingsJson = pkgs.writeText "hermes-settings.json" (builtins.toJSON cfg.settings);
   mergeConfig = import "${inputs.hermes-agent}/nix/configMergeScript.nix" { inherit pkgs; };
+
+  # null entries are option-level "leave it alone", not deletes, so they never reach the file
+  uiPreferences = lib.filterAttrs (_: v: v != null) cfg.uiPreferences;
+  uiPreferencesJson = pkgs.writeText "hermes-ui-preferences.json" (builtins.toJSON uiPreferences);
+
+  # Hermes's own store writer, run on the Python env Hermes itself runs on
+  writeUiPreferences = pkgs.writeText "hermes-write-ui-preferences.py" ''
+    import json, sys
+    from hermes_cli.ui_preferences import write_preferences
+    with open(sys.argv[1]) as f:
+        write_preferences(json.load(f))
+  '';
 in
 {
   options = {
@@ -78,6 +97,16 @@ in
         default = { tokyo-night = ./skins/tokyo-night.yaml; };
         defaultText = lib.literalExpression "{ tokyo-night = ./skins/tokyo-night.yaml; }";
       };
+
+      uiPreferences = lib.mkOption {
+        description = ''
+          Desktop app display preferences set in ~/.hermes/ui-preferences.json, by the app's
+          localStorage key; null leaves a key to the app. `skin` sets `hermes-desktop-theme-v2`.
+        '';
+        type = attrsOf (nullOr str);
+        default = { };
+        example = lib.literalExpression ''{ "hermes-desktop-mode-v1" = "dark"; }'';
+      };
     };
   };
 
@@ -112,6 +141,10 @@ in
       })
     ];
 
+    apps.dev.hermes.uiPreferences = lib.mkIf (cfg.skin != null) {
+      "hermes-desktop-theme-v2" = lib.mkDefault cfg.skin;
+    };
+
     # 0700 matches what Hermes gives ~/.hermes when it creates it first
     files.user = lib.mapAttrs' (name: src: lib.nameValuePair ".hermes/skins/${name}.yaml" {
       copy = src;
@@ -119,9 +152,14 @@ in
     }) cfg.skins;
 
     # Runs as each user on every activation (for logged-in users) and at login
-    system.userActivationScripts.hermes-config = lib.mkIf (cfg.settings != { }) ''
+    system.userActivationScripts.hermes-config = lib.mkIf (cfg.settings != { } || uiPreferences != { }) ''
       install -d -m 0700 "$HOME/.hermes"
-      ${mergeConfig} ${settingsJson} "$HOME/.hermes/config.yaml"
+      ${lib.optionalString (cfg.settings != { }) ''
+        ${mergeConfig} ${settingsJson} "$HOME/.hermes/config.yaml"
+      ''}
+      ${lib.optionalString (uiPreferences != { }) ''
+        HERMES_HOME="$HOME/.hermes" ${pkgs.hermes-agent.hermesVenv}/bin/python3 ${writeUiPreferences} ${uiPreferencesJson}
+      ''}
     '';
   };
 }
