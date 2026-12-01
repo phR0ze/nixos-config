@@ -176,6 +176,7 @@ in
           "nexus-websocket-a.intercom.io"
           "bit.ly"
           "farspire.top"
+          "cache.soopy.moe" # t2linux nix binary cache
         ];
         example = [ "bit.ly" "*.example.com" ];
         description = ''
