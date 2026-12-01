@@ -16,6 +16,10 @@
     host.desktop.xfce.theater = true;
 
     devices.gpu.intel.enable = true;
+
+    # 5.1 LPCM over HDMI -> TV -> eARC -> 5.1.4 soundbar: dialog gets the real center channel, and
+    # the loudness filter is stereo only, so it would fold the client's surround back down to 2.0
+    apps.media.jellyfin.loudness.enable = false;
     services.native.smb.enable = true;
     services.native.keyd.enable = true;
 
