@@ -45,5 +45,11 @@ in
     environment.systemPackages = [
       pkgs.hermes-agent                                 # Overlaid in modules/nixpkgs.nix
     ] ++ lib.optional cfg.desktop pkgs.hermes-desktop;
+
+    # Upstream ships `Categories=Utility;`, which lands it in Accessories
+    system.xdg.menu.itemOverrides = lib.optional cfg.desktop {
+      source = "${pkgs.hermes-desktop}/share/applications/com.nousresearch.hermes.desktop";
+      categories = "Development";
+    };
   };
 }
