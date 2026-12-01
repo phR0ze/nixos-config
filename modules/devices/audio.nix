@@ -16,6 +16,17 @@ in
         Y-247A). The module doesn't always autoload, leaving only the adapter's HID control
         interface bound and its analog output silent
       '';
+
+      hdmiKeepAwake = lib.mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Keep HDMI outputs open instead of letting WirePlumber suspend them after 5 idle seconds.
+          A TV/soundbar (especially over ARC/eARC) needs a few seconds to re-lock onto the audio
+          stream every time it resumes, swallowing the start of whatever plays next, e.g. the
+          first seconds after every unpause. May keep some soundbars from auto-standby.
+        '';
+      };
     };
   };
 
@@ -35,6 +46,13 @@ in
       environment.systemPackages = with pkgs.xfce // pkgs; [
         pavucontrol                       # Xfce default, pulse audio controller
       ];
+    })
+
+    (lib.mkIf (cfg.enable && cfg.hdmiKeepAwake) {
+      services.pipewire.wireplumber.extraConfig."50-hdmi-keep-awake"."monitor.alsa.rules" = [{
+        matches = [ { "node.name" = "~alsa_output.*hdmi.*"; } ];
+        actions.update-props."session.suspend-timeout-seconds" = 0;
+      }];
     })
 
     (lib.mkIf cfg.usbAdapter {
