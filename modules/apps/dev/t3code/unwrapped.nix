@@ -59,8 +59,11 @@ stdenv.mkDerivation (
 
     # Local: SnapShots on X11 through the t3-x11-snap-shot helper, which replaces upstream's
     # Wayland-only KDE/Hyprland/GNOME helpers (its path is set by package.nix's wrapper)
+    # Local: `thread.recent`/`thread.recentReverse` keybinding commands for Ctrl+Tab style
+    # switching between recently used threads (bound by default.nix's `keybindings`)
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
+      ./patches/0002-feat-thread-recent-switching.patch
     ];
 
     postPatch = ''

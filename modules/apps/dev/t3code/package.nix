@@ -17,6 +17,9 @@
 # - Added x11-snap-shot.nix (our Rust helper in x11-snap-shot/), passed to the app through
 #   T3CODE_X11_CAPTURE_HELPER_PATH in the wrapper below, and
 #   patches/0001-feat-snapshot-x11-capture.patch, which makes the desktop app use it on X11
+# - patches/0002-feat-thread-recent-switching.patch: `thread.recent`/`thread.recentReverse`
+#   keybinding commands for Ctrl+Tab style switching between recently used threads (web app only:
+#   apps/web/src/threadRecency.ts, wired into the sidebar's thread shortcut handler)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -30,7 +33,8 @@
 #    build to get each real value from the hash-mismatch errors:
 #      nix build -f ./build.nix
 # 3. Do the same for `cargoHash` in resource-monitor.nix if its Rust sources changed
-# 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often)
+# 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often; 0002
+#    touches the sidebar's thread shortcut handler and the composer's command keys)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {

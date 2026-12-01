@@ -37,6 +37,20 @@
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
 #
+# ### Keybindings
+# `keybindings` are merged into each user's ~/.t3/userdata/keybindings.json on every activation and
+# login, by `key`: a declared rule replaces all rules with that key, and every other rule (T3 Code's
+# seeded defaults, shortcuts set in Settings → Keybindings) is kept. T3 Code watches the file, so
+# the change applies without a restart. The defaults make Ctrl+Up/Down step to the thread above or
+# below in the sidebar's order (`thread.previous`/`thread.next`, not `navigation.back`/`forward`,
+# which follow visit history), everywhere (also in text boxes and the terminal, where those keys
+# lose their own meaning). Ctrl+Tab/Ctrl+Shift+Tab switch between recently used threads like
+# browser tabs (`thread.recent`/`thread.recentReverse`, from this repo's patch 0002): one press
+# flips to the previous thread, holding Ctrl and pressing again walks further back (Shift reverses),
+# and releasing Ctrl settles on that thread. Rebinding one of these keys in the app lasts
+# until the next activation or login. Dropping a rule from this option doesn't remove it from the
+# file: the merge only adds and replaces, so delete the old rule in the app or the file.
+#
 # ### Thread auto settle
 # `autoSettleAfterDays` replaces upstream's 7 day default for settling idle threads out of the
 # sidebar; null (the default here) never auto settles. It's an unlocked policy default, so a value
@@ -86,6 +100,11 @@ let
     acpRegistry = { driver = "acpRegistry"; title = "ACP Registry agents (installed by T3 Code)"; };
   };
   enabledHarnesses = lib.filterAttrs (name: _: cfg.harnesses.${name}.enable) harnessDefs;
+
+  # Declared shortcuts as T3 Code stores them: no `when` key when it applies everywhere
+  keybindingsJson = pkgs.writeText "t3code-keybindings.json" (builtins.toJSON
+    (map (b: { inherit (b) key command; } // lib.optionalAttrs (b.when != null) { inherit (b) when; })
+      cfg.keybindings));
 
   # Themes shipped with T3 Code; custom theme ids may not reuse them
   builtInThemes = [ "t3-chat" "grove" "ocean" "ember" "iris" ];
@@ -171,6 +190,33 @@ in
           type = bool;
           default = false;
         };
+      };
+
+      # See the header's Keybindings section
+      keybindings = lib.mkOption {
+        description = ''
+          Shortcuts merged into each user's ~/.t3/userdata/keybindings.json on activation and
+          login. Each replaces every rule in the file with the same `key`, other rules are kept.
+          Keys use T3 Code's spelling (`mod`, `ctrl`, `shift`, `alt`, `arrowleft`, `f6`, ...).
+        '';
+        type = listOf (submodule {
+          options = {
+            key = lib.mkOption { type = str; description = "Shortcut, e.g. `ctrl+arrowup`"; };
+            command = lib.mkOption { type = str; description = "Command id, e.g. `thread.next`"; };
+            when = lib.mkOption {
+              type = nullOr str;
+              default = null;
+              description = "Context condition, e.g. `!terminalFocus`; null applies everywhere";
+            };
+          };
+        });
+        default = [
+          { key = "ctrl+arrowup"; command = "thread.previous"; }
+          { key = "ctrl+arrowdown"; command = "thread.next"; }
+          # Commands added by patches/0002-feat-thread-recent-switching.patch
+          { key = "ctrl+tab"; command = "thread.recent"; }
+          { key = "ctrl+shift+tab"; command = "thread.recentReverse"; }
+        ];
       };
 
       autoSettleAfterDays = lib.mkOption {
@@ -294,6 +340,23 @@ in
         copy = src;
         dirmode = "0700";
       }) cfg.theme.files;
+
+      # Merge rather than own the file: T3 Code rewrites it atomically (replacing any link) and
+      # seeds it with its defaults on first start. Until it exists there's nothing to merge into;
+      # the next activation or login applies the rules.
+      system.userActivationScripts.t3code-keybindings = lib.mkIf (cfg.keybindings != [ ]) ''
+        f="$HOME/.t3/userdata/keybindings.json"
+        if [ -f "$f" ]; then
+          tmp="$(mktemp "$f.XXXXXX")"
+          if ${pkgs.jq}/bin/jq --slurpfile want ${keybindingsJson} \
+              '($want[0] | map(.key)) as $keys | map(select(.key as $k | $keys | index($k) | not)) + $want[0]' \
+              "$f" > "$tmp" && ! cmp -s "$tmp" "$f"; then
+            mv "$tmp" "$f"
+          else
+            rm -f "$tmp"
+          fi
+        fi
+      '';
 
       environment.sessionVariables = lib.mkIf (!cfg.policy.telemetry) {
         T3CODE_TELEMETRY_ENABLED = "false";
