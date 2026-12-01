@@ -7,6 +7,7 @@
     ./claude
     ./flutter
     ./gh
+    ./hermes
     ./opencode
     ./rdutil
     ./rust

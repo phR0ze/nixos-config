@@ -26,6 +26,11 @@
         rustdesk-flutter = prev.rustdesk-flutter;
       };
       tinymediamanager = final.callPackage ../packages/tinymediamanager {};
+
+      # Hermes Agent from its own flake (see modules/apps/dev/hermes): the `hermes` CLI and the
+      # Electron desktop app, which runs that same CLI
+      hermes-agent = inputs.hermes-agent.packages.${prev.stdenv.hostPlatform.system}.default;
+      hermes-desktop = inputs.hermes-agent.packages.${prev.stdenv.hostPlatform.system}.desktop;
     } // (let
       pkgsUnstable = import inputs.nixpkgs-unstable {
         system = prev.stdenv.hostPlatform.system;

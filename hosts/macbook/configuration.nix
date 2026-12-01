@@ -97,6 +97,7 @@ in
 
     apps.media.obs.enable = true;
     apps.dev.t3code.enable = true;
+    apps.dev.hermes.enable = true;
     apps.network.rustdesk.autostart = false;
 
     environment.systemPackages = [
