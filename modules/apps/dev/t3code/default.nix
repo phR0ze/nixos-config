@@ -2,8 +2,17 @@
 #
 # ### Purpose
 # - Exposes T3 Code configuration options to the flake
-# - Installs the `t3code-desktop` app and `t3` CLI from the local package (see package.nix)
-# - `server.enable`: runs the T3 Code server (`t3 serve`) for the admin user, for remote hosts
+# - Installs the `t3` CLI and, with `desktop.enable`, the desktop app from the local package (see
+#   package.nix)
+# - `server.enable`: runs the T3 Code server (`t3 serve`) for the admin user
+# - Both are on by default, set one to false for the other roles
+#
+# ### Roles
+# - Both (default): the server runs the threads and the app is a client paired with it (`t3 pair`,
+#   once, adding http://127.0.0.1:3773 in the app). Only one backend can own ~/.t3 - the app quits
+#   when another does - so its local environment is switched off
+# - Desktop (`server.enable = false`): the app runs its own backend, which stops with the app
+# - Headless (`desktop.enable = false`): only the `t3` CLI and the server
 #
 # ### Harnesses
 # `harnesses.<name>.enable` picks the coding agents T3 Code may drive. Enabled harnesses become the
@@ -20,19 +29,37 @@
 # builds onto its PATH, which would shadow this repo's claude/opencode.
 #
 # ### Managed policy
-# `policy.*` is written to the machine-wide /etc/t3code/policy.json `limits`, which the T3 Code
-# server enforces for the desktop app, the `t3` CLI and the background service alike, and which
-# users can't override. Defaults lock T3 Code down to a local desktop app:
+# `policy.*` and `sharing.*` are written to the machine-wide /etc/t3code/policy.json, which the T3
+# Code server enforces for the desktop app, the `t3` CLI and the background service alike, and which
+# users can't override. The `policy.*` defaults lock down what T3 Code does on its own:
 # - `telemetry = false`: no product usage events (ingest.t3.codes/PostHog) or relay traces.
 #   `T3CODE_TELEMETRY_ENABLED=false` is also exported as a fallback
 # - `updates = "off"`: never check for updates; nix manages the version
-# - `clients`: only the desktop app, plus whatever `server.enable` needs to accept (see option)
-# - `connect = false`: no T3 Connect cloud relay into this machine
-# - `previewTunnel = false`: no client reaches this machine's loopback ports through previews
 # - `webhookTasks = false`: no inbound webhook-triggered agent runs
 # - `browserCookieImport = false`: never read the keyring's Chromium key or browser cookies
-# `clients` and `connect` only limit what this machine's server accepts: the desktop app can still
-# pair with and drive a T3 Code server on another host.
+#
+# ### Sharing
+# How other devices reach this machine. Nix wins over the app's Settings → Sharing & access:
+# - `lan`: direct connections from paired devices, over plain HTTP. A paired device is effectively a
+#   shell as the user: default pairings include terminal and file access. The server drops peers
+#   outside private networks, but the desktop app's own backend doesn't: name `lan.interfaces` on
+#   hosts with a public interface. Public Wi-Fi counts as a private network and nothing is encrypted,
+#   so on a roaming laptop don't pair or connect other devices over networks you don't trust
+# - `tailscale`: HTTPS on the tailnet through Tailscale Serve. Logging in and granting the user
+#   operator permission (`tailscale set --operator`) stay manual
+# - `connect`: T3 Connect's cloud relay. This build lacks upstream's relay and Clerk values, so this
+#   only lifts the policy block
+# - `previewTunnel`: lets paired clients reach this machine's loopback ports
+# - `guestLinks`: shared thread links. `linkedEnvironments`: agents on one linked machine use another
+# The last three are locked settings. LAN and Tailscale aren't policy settings: the server gets
+# flags, and the desktop app's launcher merges them into ~/.t3/userdata/desktop-settings.json on
+# every start, so an in-app toggle lasts until the next launch. These only limit what this machine
+# accepts: the desktop app can still pair with and drive a T3 Code server on another host.
+#
+# The policy's accepted `clients` are derived: `desktop` with the app, `remote` when anything pairs
+# with this machine (LAN, Tailscale or the server, which can't mint pairing links without it, even
+# for this machine's own app) and `local-browser` for a server bound to loopback, which the policy
+# then no longer enforces: `--host 127.0.0.1` does.
 #
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
@@ -71,7 +98,10 @@
 # bypassing this build, so don't use it. `server.enable` instead declares a systemd user service
 # running this package's `t3 serve`. It must be a user service: the server runs agents in
 # `systemd-run --user` slices with memory limits. Lingering starts it at boot without a login.
-# - Pair a device: run `t3 pair` on the server host, then add the host in the desktop app
+# - Pair a device: run `t3 pair` on the server host, then add the host in the desktop app. Links
+#   expire after 5 minutes
+# - With the app too (both roles), quit it before the first deploy or the server can't take over
+#   ~/.t3; it retries until the app is closed
 # - After a `clu build` that changes T3 Code, restart it: `systemctl --user restart t3code`
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
@@ -83,6 +113,54 @@ let
     enableCursorCli = false;
     enableJujutsu = false;
   };
+
+  inherit (cfg) sharing;
+  desktopBackend = cfg.desktop.enable && !cfg.server.enable;    # The app runs the threads itself
+
+  # Clients the policy accepts (see the header's Sharing section)
+  clients = lib.optional cfg.desktop.enable "desktop"
+    ++ lib.optional (sharing.lan.enable || sharing.tailscale.enable || cfg.server.enable) "remote"
+    ++ lib.optional (cfg.server.enable && !sharing.lan.enable) "local-browser";
+
+  # Headless hosts get the CLI without the app's launcher and desktop entry
+  t3Cli = pkgs.runCommand "t3-${t3code.version}" { } ''
+    mkdir -p $out/bin $out/share
+    ln -s ${t3code}/bin/t3 $out/bin/t3
+    for dir in bash-completion fish zsh; do
+      ln -s ${t3code}/share/$dir $out/share/$dir
+    done
+  '';
+
+  # Merged into desktop-settings.json by the launcher
+  desktopSettings = pkgs.writeText "t3code-desktop-settings.json" (builtins.toJSON {
+    localEnvironmentEnabled = desktopBackend;
+    serverExposureMode =
+      if desktopBackend && sharing.lan.enable then "network-accessible" else "local-only";
+    tailscaleServeEnabled = desktopBackend && sharing.tailscale.enable;
+    tailscaleServePort = sharing.tailscale.port;
+  });
+
+  # Applies Nix's sharing choices before the app starts: merging on activation instead would be
+  # overwritten by a running app. Shadows the package's own launcher, and is what the app's URL
+  # handler entry runs. A fixed port keeps the app from scanning past the one the firewall opens.
+  desktopLauncher = lib.hiPrio (pkgs.writeShellScriptBin "t3code-desktop" ''
+    f="''${T3CODE_HOME:-$HOME/.t3}/userdata/desktop-settings.json"
+    (
+      umask 077
+      mkdir -p "$(dirname "$f")"
+      tmp="$(mktemp "$f.XXXXXX")" || exit 1
+      if { if [ -s "$f" ]; then cat "$f"; else echo '{}'; fi; } \
+          | ${pkgs.jq}/bin/jq -c --slurpfile want ${desktopSettings} '. + $want[0]' > "$tmp"; then
+        mv "$tmp" "$f"
+      else
+        rm -f "$tmp"
+        exit 1
+      fi
+    ) || echo "t3code-desktop: couldn't apply the Nix settings to $f" >&2
+    export T3CODE_DESKTOP_LAUNCHER_PATH="/run/current-system/sw/bin/t3code-desktop"
+    ${lib.optionalString desktopBackend "export T3CODE_PORT=${toString cfg.port}"}
+    exec ${t3code}/bin/t3code-desktop "$@"
+  '');
 
   # Every harness T3 Code supports: its driver id in the managed policy, the module providing its
   # CLI (claude/opencode) or the nixpkgs package to install (null when there's none to install)
@@ -114,6 +192,82 @@ in
     apps.dev.t3code = {
       enable = lib.mkEnableOption "Install and configure T3 Code";
 
+      desktop.enable = lib.mkOption {
+        description = "Install the desktop app; off for headless hosts (see the header's Roles)";
+        type = bool;
+        default = true;
+      };
+
+      port = lib.mkOption {
+        description = "Port the server, or the desktop app's own backend, listens on";
+        type = port;
+        default = 3773;
+      };
+
+      # See the header's Sharing section
+      sharing = {
+        lan = {
+          enable = lib.mkOption {
+            description = "Accept paired devices directly over the LAN instead of localhost only";
+            type = bool;
+            default = true;
+          };
+
+          openFirewall = lib.mkOption {
+            description = "Open `port` in the firewall for LAN clients (only with `lan.enable`)";
+            type = bool;
+            default = true;
+          };
+
+          interfaces = lib.mkOption {
+            description = "Interfaces `openFirewall` opens `port` on; empty opens it on all";
+            type = listOf str;
+            default = [ ];
+          };
+        };
+
+        connect.enable = lib.mkOption {
+          description = "Allow T3 Connect, the hosted relay that reaches this machine remotely";
+          type = bool;
+          default = false;
+        };
+
+        tailscale = {
+          enable = lib.mkOption {
+            description = "Serve T3 Code over HTTPS on the tailnet with Tailscale Serve";
+            type = bool;
+            default = false;
+          };
+
+          port = lib.mkOption {
+            description = "HTTPS port for Tailscale Serve";
+            type = port;
+            default = 443;
+          };
+        };
+
+        previewTunnel.enable = lib.mkOption {
+          description = "Let paired clients reach this machine's loopback ports through previews";
+          type = bool;
+          default = true;
+        };
+
+        guestLinks.enable = lib.mkOption {
+          description = "Allow guest links that share this machine's threads (upstream beta)";
+          type = bool;
+          default = false;
+        };
+
+        linkedEnvironments.enable = lib.mkOption {
+          description = ''
+            Let agents here use linked T3 Code machines and be used by them (upstream beta). Both
+            machines need it on; links are made by hand with a pairing code
+          '';
+          type = bool;
+          default = false;
+        };
+      };
+
       harnesses = lib.mapAttrs (name: def: {
         enable = lib.mkOption {
           description = "Let T3 Code run ${def.title} (driver `${def.driver}`) and provide its CLI";
@@ -144,35 +298,6 @@ in
           '';
           type = enum [ "auto" "off" ];
           default = "off";
-        };
-
-        clients = lib.mkOption {
-          description = ''
-            Clients this machine's T3 Code server accepts, or null for no restriction:
-            `desktop` (the desktop app's own backend), `local-browser` (a loopback-only server
-            opened in a browser here) and `remote` (anything off this machine: LAN, Tailscale,
-            pairing links, T3 Connect). The default also admits what `server.enable` runs as:
-            `remote` with `server.lan`, `local-browser` without.
-          '';
-          type = nullOr (nonEmptyListOf (enum [ "desktop" "local-browser" "remote" ]));
-          default = [ "desktop" ]
-            ++ lib.optional cfg.server.enable (if cfg.server.lan then "remote" else "local-browser");
-          defaultText = lib.literalExpression ''
-            [ "desktop" ] ++ lib.optional cfg.server.enable
-              (if cfg.server.lan then "remote" else "local-browser")
-          '';
-        };
-
-        connect = lib.mkOption {
-          description = "Allow T3 Connect, the hosted relay that reaches this machine remotely";
-          type = bool;
-          default = false;
-        };
-
-        previewTunnel = lib.mkOption {
-          description = "Allow the preview tunnel, which lets clients reach this machine's loopback ports";
-          type = bool;
-          default = false;
         };
 
         webhookTasks = lib.mkOption {
@@ -249,36 +374,17 @@ in
       };
 
       server = {
-        enable = lib.mkEnableOption "Run the T3 Code server (`t3 serve`) as the admin's user service";
-
-        user = lib.mkOption {
-          description = ''
-            User the server runs as. Nullable so modules/default.nix can forward `host.user.name`
-            here - required via an assertion when `server.enable` is set.
-          '';
-          type = nullOr str;
-          default = null;
-        };
-
-        port = lib.mkOption {
-          description = "Port the server listens on";
-          type = port;
-          default = 3773;
-        };
-
-        lan = lib.mkOption {
-          description = ''
-            Listen on LAN (and Tailscale) addresses for direct connections from paired devices,
-            instead of localhost only. Access is still gated by pairing.
-          '';
+        enable = lib.mkOption {
+          description = "Run the T3 Code server (`t3 serve`) as the admin's user service";
           type = bool;
           default = true;
         };
 
-        openFirewall = lib.mkOption {
-          description = "Open `port` in the firewall for LAN clients (only with `lan`)";
-          type = bool;
-          default = true;
+        uid = lib.mkOption {
+          description = "Uid of the user the server runs as; the admin's name is a runtime secret";
+          type = int;
+          default = config.system.users.admin.uid;
+          defaultText = lib.literalExpression "config.system.users.admin.uid";
         };
       };
     };
@@ -288,6 +394,14 @@ in
     (lib.mkIf (cfg.enable) {
 
       assertions = [
+        {
+          assertion = cfg.desktop.enable || cfg.server.enable;
+          message = "apps.dev.t3code needs apps.dev.t3code.desktop.enable or server.enable";
+        }
+        {
+          assertion = !sharing.tailscale.enable || config.services.tailscale.enable;
+          message = "apps.dev.t3code.sharing.tailscale.enable needs services.tailscale.enable";
+        }
         {
           assertion = enabledHarnesses != { };
           message = "apps.dev.t3code needs at least one apps.dev.t3code.harnesses.<name>.enable";
@@ -309,9 +423,9 @@ in
       ];
 
       # Install supporting packages
-      environment.systemPackages = [
-        t3code
-      ] ++ lib.concatLists (lib.mapAttrsToList (name: def:
+      environment.systemPackages = (
+        if cfg.desktop.enable then [ t3code desktopLauncher ] else [ t3Cli ]
+      ) ++ lib.concatLists (lib.mapAttrsToList (name: def:
         lib.optional (!(def ? module) && cfg.harnesses.${name}.package != null)
           cfg.harnesses.${name}.package
       ) enabledHarnesses);
@@ -320,15 +434,19 @@ in
         schemaVersion = 1;
         organization = "NixOS";                         # Shown in Settings as "Managed by NixOS"
         limits = {
-          inherit (cfg.policy) telemetry connect previewTunnel webhookTasks browserCookieImport;
+          inherit clients;
+          inherit (cfg.policy) telemetry webhookTasks browserCookieImport;
+          connect = sharing.connect.enable;
+          previewTunnel = sharing.previewTunnel.enable;
           updates.mode = cfg.policy.updates;
-        } // lib.optionalAttrs (cfg.policy.clients != null) {
-          inherit (cfg.policy) clients;
         } // lib.optionalAttrs (enabledHarnesses != { }) {
           providers.allowedDrivers = lib.mapAttrsToList (_: def: def.driver) enabledHarnesses;
         };
         settings = {
           sidebarAutoSettleAfterDays = { value = cfg.autoSettleAfterDays; locked = false; };
+          enablePreviewTunnel = { value = sharing.previewTunnel.enable; locked = true; };
+          guestSharingEnabled = { value = sharing.guestLinks.enable; locked = true; };
+          linkedEnvironmentsEnabled = { value = sharing.linkedEnvironments.enable; locked = true; };
         } // lib.optionalAttrs (cfg.theme.id != null) {
           defaultTheme = { value = cfg.theme.id; locked = false; };
         };
@@ -358,6 +476,11 @@ in
         fi
       '';
 
+      networking.firewall = lib.mkIf (sharing.lan.enable && sharing.lan.openFirewall) (
+        if sharing.lan.interfaces == [ ] then { allowedTCPPorts = [ cfg.port ]; }
+        else { interfaces = lib.genAttrs sharing.lan.interfaces (_: { allowedTCPPorts = [ cfg.port ]; }); }
+      );
+
       environment.sessionVariables = lib.mkIf (!cfg.policy.telemetry) {
         T3CODE_TELEMETRY_ENABLED = "false";
       };
@@ -374,43 +497,47 @@ in
     (lib.mkIf (cfg.enable && cfg.server.enable) {
       assertions = [
         {
-          assertion = cfg.server.user != null;
-          message = "apps.dev.t3code.server.user must be set when apps.dev.t3code.server.enable is enabled";
+          assertion = config.system.users.admin.enable;
+          message = "apps.dev.t3code.server.enable runs as the admin user and needs system.users.admin.enable";
         }
-        # The server refuses to start in an auth mode the policy's clients don't admit
-        (let needed = if cfg.server.lan then "remote" else "local-browser"; in {
-          assertion = cfg.policy.clients == null || lib.elem needed cfg.policy.clients;
-          message = "apps.dev.t3code.policy.clients must include \"${needed}\" for the server "
-            + "(server.lan = ${lib.boolToString cfg.server.lan}), or T3 Code refuses to start";
-        })
       ];
 
-      # Start the user manager at boot so the server runs without anyone logged in
-      users.users = lib.optionalAttrs (cfg.server.user != null) {
-        ${cfg.server.user}.linger = true;
+      # Start the user manager at boot so the server runs without anyone logged in. `users.users`
+      # can't declare it, the admin's name isn't known at evaluation. Dropping the server leaves it
+      # on: `sudo loginctl disable-linger <user>`.
+      systemd.services.t3code-linger = {
+        description = "Let the T3 Code server's user manager run without a login";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "systemd-logind.service" "linger-users.service" ];
+        requires = [ "systemd-logind.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${config.systemd.package}/bin/loginctl enable-linger ${toString cfg.server.uid}";
+        };
       };
 
       systemd.user.services.t3code = {
         description = "T3 Code server";
         wantedBy = [ "default.target" ];
-        unitConfig.ConditionUser = toString cfg.server.user;
+        unitConfig.ConditionUser = toString cfg.server.uid;
         # Agents need the user's tools: claude/opencode, git, systemd-run, sudo wrappers
-        path = [ "/run/wrappers" "/etc/profiles/per-user/${toString cfg.server.user}" "/run/current-system/sw" ];
+        path = [ "/run/wrappers" "/run/current-system/sw" ];
         environment = lib.optionalAttrs (!cfg.policy.telemetry) { T3CODE_TELEMETRY_ENABLED = "false"; };
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " ([
             "${t3code}/bin/t3" "serve"
-            "--port" (toString cfg.server.port)
-          ] ++ lib.optional cfg.server.lan "--lan");
+            "--port" (toString cfg.port)
+          ] ++ (if sharing.lan.enable then [ "--lan" ] else [ "--host" "127.0.0.1" ])
+            ++ lib.optionals sharing.tailscale.enable [
+              "--tailscale-serve" "--tailscale-serve-port" (toString sharing.tailscale.port)
+            ]);
           # Agents share the unit's cgroup; one being OOM-killed must not stop the server
           OOMPolicy = "continue";
           Restart = "always";
           RestartSec = 5;
         };
       };
-
-      networking.firewall.allowedTCPPorts =
-        lib.optional (cfg.server.lan && cfg.server.openFirewall) cfg.server.port;
     })
   ];
 }

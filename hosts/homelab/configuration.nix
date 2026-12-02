@@ -34,6 +34,8 @@
       KbdInteractiveAuthentication = false;
     };
 
+    apps.dev.t3code.enable = true;
+
     services.native.alerts.enable = true;
     services.native.minecraft.enable = true;
     services.native.nix-cache.host.enable = true;

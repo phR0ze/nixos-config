@@ -23,6 +23,9 @@
 # - patches/0003-feat-diff-auto-maximize-narrow-windows.patch: the diff panel opens maximized
 #   (however it's opened) in windows up to 1920px wide; the width is
 #   DIFF_AUTO_MAXIMIZE_MEDIA_QUERY in apps/web/src/rightPanelLayout.ts
+# - patches/0004-feat-diff-half-width-wide-windows.patch: in wider windows the diff panel defaults to
+#   half of the space beside the sidebar (DIFF_WIDE_DEFAULT_WIDTH_FRACTION, same file). A width the
+#   user dragged in that thread still wins. Depends on 0003
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -38,7 +41,7 @@
 # 3. Do the same for `cargoHash` in resource-monitor.nix if its Rust sources changed
 # 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often; 0002
 #    touches the sidebar's thread shortcut handler and the composer's command keys; 0003 sits
-#    next to ChatView.tsx's maximize-request effect)
+#    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {

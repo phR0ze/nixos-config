@@ -61,11 +61,12 @@ stdenv.mkDerivation (
     # Wayland-only KDE/Hyprland/GNOME helpers (its path is set by package.nix's wrapper)
     # Local: `thread.recent`/`thread.recentReverse` keybinding commands for Ctrl+Tab style
     # switching between recently used threads (bound by default.nix's `keybindings`), and the diff
-    # panel opening maximized in windows up to 1920px wide
+    # panel opening maximized in windows up to 1920px wide and at half width in wider ones
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-thread-recent-switching.patch
       ./patches/0003-feat-diff-auto-maximize-narrow-windows.patch
+      ./patches/0004-feat-diff-half-width-wide-windows.patch
     ];
 
     postPatch = ''
