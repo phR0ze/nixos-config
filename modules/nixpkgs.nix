@@ -27,10 +27,8 @@
       };
       tinymediamanager = final.callPackage ../packages/tinymediamanager {};
 
-      # Hermes Agent from its own flake (see modules/apps/dev/hermes): the `hermes` CLI and the
-      # Electron desktop app, which runs that same CLI
+      # Hermes Agent from its own flake (see modules/apps/dev/hermes): the `hermes` CLI and TUI
       hermes-agent = inputs.hermes-agent.packages.${prev.stdenv.hostPlatform.system}.default;
-      hermes-desktop = inputs.hermes-agent.packages.${prev.stdenv.hostPlatform.system}.desktop;
     } // (let
       pkgsUnstable = import inputs.nixpkgs-unstable {
         system = prev.stdenv.hostPlatform.system;
