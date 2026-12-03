@@ -75,9 +75,19 @@
 # which follow visit history), wrapping around at either end of the list (patch 0007), everywhere
 # (also in text boxes and the terminal, where those keys lose their own meaning). Ctrl+Tab switches between the chat and the right panel
 # (`rightPanel.switch`, from this repo's patch 0002): it moves focus when they're side by side, hides
-# a panel that covers the chat (maximized) and shows a hidden one again. F2 renames the open thread in a dialog
+# a panel that covers the chat (maximized) and shows a hidden one again. Ctrl+Left/Right step through
+# the open right panel's tabs, wrapping around (`rightPanel.previousTab`/`nextTab`, from patch 0009):
+# from anywhere in the panel, its terminals included, and from outside text boxes or an empty message
+# box. Elsewhere, such as in a message being written, they still move by word. F2 renames the open thread in a dialog
 # (`thread.rename`, from patch 0006) wherever focus is, except in a terminal, whose programs use F2
-# themselves. Rebinding one of these keys in the app lasts until the next activation or login.
+# themselves. Ctrl+Shift+1 to 9 open the Nth thread of the sidebar's Working section
+# (`thread.jumpWorking.N`, from patch 0010), expanded or not, like upstream's Ctrl+1 to 9 over the
+# whole list. The Usage page keeps Ctrl+Shift+1 to 4 for its periods: those rules are spelled `mod+`,
+# so the merge doesn't replace them. Ctrl+N only starts threads, and reaches the program in a focused
+# terminal: opening another terminal, as a tab in the right panel or in the drawer, moves from it to
+# Ctrl+Shift+T, which still reopens the last closed panel tab outside terminals. Those two must be
+# told apart by `terminalFocus`, the reopen handler doesn't know `rightPanelFocus` and both would run.
+# Rebinding one of these keys in the app lasts until the next activation or login.
 # Dropping a rule from this option doesn't remove it from the file: the merge only adds and replaces,
 # so delete the old rule in the app or the file. The exception is `retiredCommands`, commands this
 # repo's patches used to add, whose rules are removed as T3 Code would report them as invalid.
@@ -192,6 +202,10 @@ let
   keybindingsJson = pkgs.writeText "t3code-keybindings.json" (builtins.toJSON
     (map (b: { inherit (b) key command; } // lib.optionalAttrs (b.when != null) { inherit (b) when; })
       cfg.keybindings));
+
+  # Where Ctrl+Left/Right step through the right panel's tabs rather than moving by word
+  tabKeysWhen =
+    "rightPanelOpen && (rightPanelFocus || !editableFocus || (composerFocus && composerEmpty))";
 
   # Commands from dropped patches, whose rules are removed from keybindings.json
   retiredCommands = pkgs.writeText "t3code-retired-commands.json" (builtins.toJSON
@@ -353,9 +367,22 @@ in
           { key = "ctrl+arrowdown"; command = "thread.next"; }
           # Command added by patches/0002-feat-right-panel-switch.patch
           { key = "ctrl+tab"; command = "rightPanel.switch"; }
+          # Commands added by patches/0009-feat-right-panel-tab-traversal.patch
+          { key = "ctrl+arrowleft"; command = "rightPanel.previousTab"; when = tabKeysWhen; }
+          { key = "ctrl+arrowright"; command = "rightPanel.nextTab"; when = tabKeysWhen; }
           # Command added by patches/0006-feat-thread-rename-shortcut.patch
           { key = "f2"; command = "thread.rename"; when = "!terminalFocus"; }
-        ];
+          # Upstream commands. Spelled `mod+` so the merge replaces T3 Code's own rules for these keys
+          { key = "mod+n"; command = "chat.new"; when = "!terminalFocus"; }
+          { key = "mod+shift+t"; command = "terminal.new"; when = "terminalFocus"; }
+          { key = "mod+shift+t"; command = "view.reopenClosed"; when = "!terminalFocus"; }
+        ]
+        # Commands added by patches/0010-feat-thread-jump-working.patch
+        ++ map (n: {
+          key = "ctrl+shift+${toString n}";
+          command = "thread.jumpWorking.${toString n}";
+          when = "!usagePageOpen";
+        }) (lib.range 1 9);
       };
 
       autoSettleAfterDays = lib.mkOption {

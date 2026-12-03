@@ -39,6 +39,13 @@
 # - patches/0008-fix-keybindings-prefer-local-service.patch: with the desktop app's local environment
 #   off, its shortcuts come from this machine's server instead of whichever paired server is first in
 #   its list and connected (apps/web/src/state/server.ts)
+# - patches/0009-feat-right-panel-tab-traversal.patch: `rightPanel.previousTab`/`rightPanel.nextTab`
+#   keybinding commands, stepping through the right panel's tabs and wrapping around, and the
+#   `rightPanelFocus` key condition (apps/web/src/lib/rightPanelSwitch.ts). Also forwarded from browser
+#   previews, which needs the desktop app
+# - patches/0010-feat-thread-jump-working.patch: `thread.jumpWorking.1` to `.9` keybinding commands,
+#   opening the Nth thread of the sidebar's Working section, collapsed or not, with their own hints on
+#   its rows (apps/web/src/components/Sidebar.tsx)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -55,7 +62,8 @@
 # 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often; 0002
 #    splits the popup check out of workspaceFocus.ts's `move` and adds to the command lists; 0003 sits
 #    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts; 0006
-#    adds to the same command lists as 0002 and relies on the `file-tree-container` element name)
+#    adds to the same command lists as 0002 and relies on the `file-tree-container` element name; 0010
+#    adds to them too and changes Sidebar.tsx's jump labels and shortcut handler)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {

@@ -67,6 +67,10 @@ stdenv.mkDerivation (
     # (bound to F2 by default.nix's `keybindings`)
     # Local: the app takes its shortcuts from this machine's server, not the first one connected
     # Local: `thread.previous`/`thread.next` wrap around at the ends of the thread list
+    # Local: `rightPanel.previousTab`/`rightPanel.nextTab` keybinding commands, stepping through the
+    # right panel's tabs (bound to Ctrl+Left/Right by default.nix's `keybindings`)
+    # Local: `thread.jumpWorking.N` keybinding commands, opening the Nth Working thread (bound to
+    # Ctrl+Shift+N by default.nix's `keybindings`)
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-right-panel-switch.patch
@@ -76,6 +80,8 @@ stdenv.mkDerivation (
       ./patches/0006-feat-thread-rename-shortcut.patch
       ./patches/0007-feat-thread-traversal-wrap.patch
       ./patches/0008-fix-keybindings-prefer-local-service.patch
+      ./patches/0009-feat-right-panel-tab-traversal.patch
+      ./patches/0010-feat-thread-jump-working.patch
     ];
 
     postPatch = ''
