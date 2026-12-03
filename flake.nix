@@ -13,7 +13,11 @@
     nixpkgs-immich-ml.url = "github:nixos/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
 
     # Flake inputs can't be conditional on which host so declared here, but only gets used by macbook
-    nixos-hardware.url = "github:nixos/nixos-hardware/779c32a00155994c86cde8213a8dd4df139d4355";
+    # nixos-hardware from 2026.12.01. Its apple-t2 kernel pins its own source and t2linux patch set,
+    # so a nixpkgs kernel bump no longer breaks the patches. Its nixpkgs input is only for its own
+    # checks; following ours avoids fetching a second copy.
+    nixos-hardware.url = "github:nixos/nixos-hardware/274a526859231d19c0de183ffb3b97857461b6c8";
+    nixos-hardware.inputs.nixpkgs.follows = "nixpkgs";
 
     # Hermes Agent v0.23.5 from 2026.11.28, see modules/apps/dev/hermes. Built against our nixpkgs
     # rather than its own pin; its other inputs already follow its nixpkgs. home-manager is only
