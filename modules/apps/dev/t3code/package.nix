@@ -32,6 +32,9 @@
 #   its name, project, branch and files (apps/web/src/lib/clearThread.ts). On the server, the next
 #   message starts Claude as `/clear` does (contextBoundary.ts) and is the start that rewinding with
 #   files goes back to (CheckpointRollbackService.ts)
+# - patches/0006-fix-server-skip-vopono-interfaces.patch: the server no longer advertises vopono's
+#   `vo_*` veth address (10.200.x.1, only reachable on its own host) as a LAN route, which clients
+#   saved as "found automatically" with no way to remove it (apps/server/src/startupAccess.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files

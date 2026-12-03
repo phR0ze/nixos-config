@@ -90,8 +90,11 @@
 # another theme in the app still wins. It only themes this machine's server - a client connected to
 # another host gets that host's theme.
 # - Theme file format: `name`, `appearance` and `canvas`/`accent` seeds T3 Code derives a palette
-#   from, plus optional `colors` overrides and custom `css`, which tokyo-night.json uses for larger
-#   sidebar thread text (see themes/tokyo-night.json, Tokyo Night Storm)
+#   from, plus optional `colors` overrides and custom `css` (see themes/tokyo-night.json, Tokyo
+#   Night Storm)
+# - tokyo-night's `css` gives sidebar threads two lines: icon and thread name, then muted project
+#   and host. Its rules match rows by position, so recheck the sidebar after a T3 Code bump
+# - Activation overwrites the copies, so a change made only in ~/.t3 is lost on the next deploy
 # - Try a theme live before committing it: `t3 theme set ./my-theme.json`, `t3 theme clear` to undo
 #
 # ### Server

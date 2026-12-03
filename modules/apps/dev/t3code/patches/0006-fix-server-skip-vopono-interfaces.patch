@@ -1,0 +1,47 @@
+fix(server): don't advertise vopono VPN namespace addresses
+
+vopono gives each VPN network namespace a host-side veth named `vo_<provider>_<server>_d` with a
+private address (10.200.x.1) that only this machine reaches. The server took it for a LAN address
+and reported it to clients, which saved it as a "found automatically" route that can't be removed
+in the app. Treat `vo_*` as a container interface; clients drop a learned route once the server
+stops reporting it.
+
+diff --git a/apps/server/src/environment/DirectEndpoints.test.ts b/apps/server/src/environment/DirectEndpoints.test.ts
+index d6d2856..9bd6b42 100644
+--- a/apps/server/src/environment/DirectEndpoints.test.ts
++++ b/apps/server/src/environment/DirectEndpoints.test.ts
+@@ -146,13 +146,14 @@ describe("resolveBoundEndpoints", () => {
+     ]);
+   });
+ 
+-  it("skips NixOS container and systemd-nspawn veths, which only this machine reaches", () => {
++  it("skips NixOS container, systemd-nspawn and vopono veths, which only this machine reaches", () => {
+     const interfaces = {
+       ...INTERFACES,
+       "ve-jellyfin": virtualInterface("192.168.53.193"),
+       "ve-qbittorrent": virtualInterface("192.168.55.225"),
+       "vb-jellyfin": virtualInterface("192.168.100.1"),
+       "vz-machine": virtualInterface("192.168.101.1"),
++      vo_c_example_d: virtualInterface("10.200.1.1"),
+     };
+     expect(
+       resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
+diff --git a/apps/server/src/startupAccess.ts b/apps/server/src/startupAccess.ts
+index 908a199..40e1ff9 100644
+--- a/apps/server/src/startupAccess.ts
++++ b/apps/server/src/startupAccess.ts
+@@ -56,10 +56,11 @@ export const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
+ 
+ /**
+  * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
+- * veths after the machine. Windows aliases are user-renameable, so these
+- * prefixes only apply to Linux interface discovery.
++ * veths after the machine, and vopono's `vo_*` after its VPN namespace. Windows
++ * aliases are user-renameable, so these prefixes only apply to Linux interface
++ * discovery.
+  */
+-const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-)/;
++const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-|vo_)/;
+ 
+ export const isVirtualInterface = (name: string, platform: NodeJS.Platform): boolean =>
+   VIRTUAL_INTERFACE.test(name) || (platform === "linux" && LINUX_CONTAINER_INTERFACE.test(name));
