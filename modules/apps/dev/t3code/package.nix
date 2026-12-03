@@ -20,12 +20,18 @@
 # - patches/0002-feat-thread-recent-switching.patch: `thread.recent`/`thread.recentReverse`
 #   keybinding commands for Ctrl+Tab style switching between recently used threads (web app only:
 #   apps/web/src/threadRecency.ts, wired into the sidebar's thread shortcut handler)
-# - patches/0003-feat-diff-auto-maximize-narrow-windows.patch: the diff panel opens maximized
-#   (however it's opened) in windows up to 1920px wide; the width is
-#   DIFF_AUTO_MAXIMIZE_MEDIA_QUERY in apps/web/src/rightPanelLayout.ts
-# - patches/0004-feat-diff-half-width-wide-windows.patch: in wider windows the diff panel defaults to
-#   half of the space beside the sidebar (DIFF_WIDE_DEFAULT_WIDTH_FRACTION, same file). A width the
-#   user dragged in that thread still wins. Depends on 0003
+# - patches/0003-feat-right-panel-auto-maximize-narrow-windows.patch: the right panel opens maximized
+#   in windows up to 1920px wide, whatever it shows (diff, files, terminal, browser, pull request,
+#   ...) and however it's opened; the width is RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY in
+#   apps/web/src/rightPanelLayout.ts
+# - patches/0004-feat-right-panel-half-width-wide-windows.patch: in wider windows the right panel
+#   defaults to half of the space beside the sidebar (RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION, same
+#   file). A width the user dragged in that thread still wins. Depends on 0003
+# - patches/0005-feat-thread-clear.patch: "Clear thread" in the thread menu and command palette
+#   resets a thread in place (no messages, fresh provider session, no linked PRs/issues) but keeps
+#   its name, project, branch and files (apps/web/src/lib/clearThread.ts). On the server, the next
+#   message starts Claude as `/clear` does (contextBoundary.ts) and is the start that rewinding with
+#   files goes back to (CheckpointRollbackService.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -41,7 +47,8 @@
 # 3. Do the same for `cargoHash` in resource-monitor.nix if its Rust sources changed
 # 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often; 0002
 #    touches the sidebar's thread shortcut handler and the composer's command keys; 0003 sits
-#    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts)
+#    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts; 0005
+#    touches the thread menus, useThreadActions.ts and relies on waitForRevertedMessage)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {

@@ -1,36 +1,34 @@
-feat(right-panel): default the diff panel to half width in wide windows
+feat(right-panel): default the right panel to half width in wide windows
 
-In windows over 1920px wide, where the diff isn't opened maximized, default the diff panel to half
-of the space beside the sidebar instead of a narrow fixed width. It follows the window and sidebar
-until the panel is resized by hand; that thread's remembered width then wins as before. Other right
-panel surfaces keep their default width.
+In windows over 1920px wide, where the right panel isn't opened maximized, default it to half of the
+space beside the sidebar instead of a narrow fixed width, whatever surface it shows (the empty
+launcher included, so picking one doesn't resize it). It follows the window and sidebar until the
+panel is resized by hand; that thread's remembered width then wins as before.
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 085ac62..36dff34 100644
+index 0733da76..de25b4fa 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -185,6 +185,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
- import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
+@@ -186,6 +186,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
  import {
-   DIFF_AUTO_MAXIMIZE_MEDIA_QUERY,
-+  DIFF_WIDE_DEFAULT_WIDTH_FRACTION,
+   RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY,
    RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY,
++  RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION,
  } from "../rightPanelLayout";
  import { PopoverCreateHandle } from "./ui/popover";
-@@ -4267,6 +4268,11 @@ export default function ChatView(props: ChatViewProps) {
+ import {
+@@ -4288,6 +4289,9 @@ export default function ChatView(props: ChatViewProps) {
            sheet={shouldUsePlanSidebarSheet}
            workspaceLayoutElement={workspaceLayoutElement}
            widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
 +          defaultWidthFraction={
-+            renderedRightPanelSurface?.kind === "diff" && !autoMaximizeDiffPanel
-+              ? DIFF_WIDE_DEFAULT_WIDTH_FRACTION
-+              : undefined
++            autoMaximizeRightPanel ? undefined : RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION
 +          }
            sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
            onCloseSheet={closePreviewPanelStable}
            open={rightPanelOpen}
 diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
-index 69da3a9..f1f7f47 100644
+index 69da3a9d..f1f7f475 100644
 --- a/apps/web/src/components/chat/ChatRightPanel.tsx
 +++ b/apps/web/src/components/chat/ChatRightPanel.tsx
 @@ -7,6 +7,7 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
@@ -58,7 +56,7 @@ index 69da3a9..f1f7f47 100644
    if (!sheet) {
      return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
 diff --git a/apps/web/src/hooks/usePreviewPanelInlineSize.ts b/apps/web/src/hooks/usePreviewPanelInlineSize.ts
-index 8881f53..caa283b 100644
+index 8881f531..caa283b6 100644
 --- a/apps/web/src/hooks/usePreviewPanelInlineSize.ts
 +++ b/apps/web/src/hooks/usePreviewPanelInlineSize.ts
 @@ -22,17 +22,21 @@ export function usePreviewPanelInlineSize(
@@ -97,14 +95,14 @@ index 8881f53..caa283b 100644
      measure();
      let frame = 0;
 diff --git a/apps/web/src/rightPanelLayout.ts b/apps/web/src/rightPanelLayout.ts
-index 7f7d857..22c663e 100644
+index 828d6662..35b2b4bb 100644
 --- a/apps/web/src/rightPanelLayout.ts
 +++ b/apps/web/src/rightPanelLayout.ts
 @@ -3,4 +3,7 @@ export const RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY = "(max-width: 980px)";
- /** Windows this narrow open the diff panel maximized, so a diff isn't squeezed beside the chat. */
- export const DIFF_AUTO_MAXIMIZE_MEDIA_QUERY = "(max-width: 1920px)";
+ /** Windows this narrow open the right panel maximized, so it isn't squeezed beside the chat. */
+ export const RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY = "(max-width: 1920px)";
  
-+/** In wider windows the diff panel instead defaults to this share of the space beside the sidebar. */
-+export const DIFF_WIDE_DEFAULT_WIDTH_FRACTION = 0.5;
++/** In wider windows the right panel instead defaults to this share of the space beside the sidebar. */
++export const RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION = 0.5;
 +
  export type ThreadPanelPresentation = "inline" | "popover";

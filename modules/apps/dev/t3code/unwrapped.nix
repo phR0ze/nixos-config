@@ -60,13 +60,15 @@ stdenv.mkDerivation (
     # Local: SnapShots on X11 through the t3-x11-snap-shot helper, which replaces upstream's
     # Wayland-only KDE/Hyprland/GNOME helpers (its path is set by package.nix's wrapper)
     # Local: `thread.recent`/`thread.recentReverse` keybinding commands for Ctrl+Tab style
-    # switching between recently used threads (bound by default.nix's `keybindings`), and the diff
+    # switching between recently used threads (bound by default.nix's `keybindings`), and the right
     # panel opening maximized in windows up to 1920px wide and at half width in wider ones
+    # Local: "Clear thread" in the thread menu, resetting a thread in place to an empty one
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-thread-recent-switching.patch
-      ./patches/0003-feat-diff-auto-maximize-narrow-windows.patch
-      ./patches/0004-feat-diff-half-width-wide-windows.patch
+      ./patches/0003-feat-right-panel-auto-maximize-narrow-windows.patch
+      ./patches/0004-feat-right-panel-half-width-wide-windows.patch
+      ./patches/0005-feat-thread-clear.patch
     ];
 
     postPatch = ''

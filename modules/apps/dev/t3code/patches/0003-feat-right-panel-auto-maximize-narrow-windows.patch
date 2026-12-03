@@ -1,0 +1,93 @@
+feat(right-panel): open the right panel maximized in narrow windows
+
+When a right panel surface of any kind (diff, files, terminal, browser, pull request, side chat and
+so on) is opened in a window up to 1920px wide, maximize the right panel so it isn't squeezed beside
+the chat. Opening means a surface kind that wasn't showing becomes the shown one. Switching to a
+thread whose panel is already showing doesn't count, nor does a tab taking over from one that was
+closed or replaced in place (a file picked in the files explorer). The empty launcher isn't
+maximized. Un-maximizing works as before, until a surface is next opened.
+
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index bca4f356..0733da76 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -183,7 +183,10 @@ import { copyThreadReference } from "../lib/copyThreadReference";
+ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
+ import { useMediaQuery } from "../hooks/useMediaQuery";
+ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
+-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
++import {
++  RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY,
++  RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY,
++} from "../rightPanelLayout";
+ import { PopoverCreateHandle } from "./ui/popover";
+ import {
+   selectActiveRightPanel,
+@@ -769,6 +772,7 @@ export default function ChatView(props: ChatViewProps) {
+     return () => window.removeEventListener("dragend", clearWorkspaceFileDrag);
+   }, [isWorkspaceFileDragActive]);
+   const prefersPlanSidebarSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
++  const autoMaximizeRightPanel = useMediaQuery(RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY);
+   const isMobileViewport = useMediaQuery("max-sm");
+   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
+   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+@@ -2191,6 +2195,48 @@ export default function ChatView(props: ChatViewProps) {
+       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
+     }
+   }, [canMaximizeRightPanel, routeThreadRef]);
++  // Per thread, so switching to a thread whose panel is already showing doesn't count as opening it.
++  const activeRightPanelSurfaceId = activeRightPanelSurface?.id ?? null;
++  const rightPanelSurfaces = rightPanelState.surfaces;
++  const lastRightPanelRef = useRef<{
++    readonly threadKey: string | null;
++    readonly kind: string | null;
++    readonly surfaceId: string | null;
++  }>({
++    threadKey: activeThreadKey,
++    kind: activeRightPanelKind,
++    surfaceId: activeRightPanelSurfaceId,
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- maximizes the right panel when a surface is opened in a narrow window, however it was opened
++  useEffect(() => {
++    const last = lastRightPanelRef.current;
++    lastRightPanelRef.current = {
++      threadKey: activeThreadKey,
++      kind: activeRightPanelKind,
++      surfaceId: activeRightPanelSurfaceId,
++    };
++    if (last.threadKey !== activeThreadKey) return;
++    if (activeRightPanelKind === null || last.kind === activeRightPanelKind) return;
++    // The shown tab was closed or replaced in place (files explorer to file), so this one took
++    // over its spot rather than being opened.
++    if (
++      last.surfaceId !== null &&
++      !rightPanelSurfaces.some((surface) => surface.id === last.surfaceId)
++    ) {
++      return;
++    }
++    if (!autoMaximizeRightPanel || embedded || !canMaximizeRightPanel || !activeThreadRef) return;
++    useRightPanelStore.getState().setMaximized(activeThreadRef, true);
++  }, [
++    activeRightPanelKind,
++    activeRightPanelSurfaceId,
++    activeThreadKey,
++    activeThreadRef,
++    autoMaximizeRightPanel,
++    canMaximizeRightPanel,
++    embedded,
++    rightPanelSurfaces,
++  ]);
+   const {
+     closeSurface: closeRightPanelSurface,
+     closeOtherSurfaces: closeOtherRightPanelSurfacesStable,
+diff --git a/apps/web/src/rightPanelLayout.ts b/apps/web/src/rightPanelLayout.ts
+index d9a0e478..828d6662 100644
+--- a/apps/web/src/rightPanelLayout.ts
++++ b/apps/web/src/rightPanelLayout.ts
+@@ -1,3 +1,6 @@
+ export const RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY = "(max-width: 980px)";
+ 
++/** Windows this narrow open the right panel maximized, so it isn't squeezed beside the chat. */
++export const RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY = "(max-width: 1920px)";
++
+ export type ThreadPanelPresentation = "inline" | "popover";
