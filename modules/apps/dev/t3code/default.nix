@@ -71,12 +71,14 @@
 # the change applies without a restart. The defaults make Ctrl+Up/Down step to the thread above or
 # below in the sidebar's order (`thread.previous`/`thread.next`, not `navigation.back`/`forward`,
 # which follow visit history), everywhere (also in text boxes and the terminal, where those keys
-# lose their own meaning). Ctrl+Tab/Ctrl+Shift+Tab switch between recently used threads like
-# browser tabs (`thread.recent`/`thread.recentReverse`, from this repo's patch 0002): one press
-# flips to the previous thread, holding Ctrl and pressing again walks further back (Shift reverses),
-# and releasing Ctrl settles on that thread. Rebinding one of these keys in the app lasts
-# until the next activation or login. Dropping a rule from this option doesn't remove it from the
-# file: the merge only adds and replaces, so delete the old rule in the app or the file.
+# lose their own meaning). Ctrl+Tab switches between the chat and the right panel
+# (`rightPanel.switch`, from this repo's patch 0002): it moves focus when they're side by side, hides
+# a panel that covers the chat (maximized) and shows a hidden one again. F2 renames the open thread in a dialog
+# (`thread.rename`, from patch 0006) wherever focus is, except in a terminal, whose programs use F2
+# themselves. Rebinding one of these keys in the app lasts until the next activation or login.
+# Dropping a rule from this option doesn't remove it from the file: the merge only adds and replaces,
+# so delete the old rule in the app or the file. The exception is `retiredCommands`, commands this
+# repo's patches used to add, whose rules are removed as T3 Code would report them as invalid.
 #
 # ### Thread auto settle
 # `autoSettleAfterDays` replaces upstream's 7 day default for settling idle threads out of the
@@ -92,8 +94,9 @@
 # - Theme file format: `name`, `appearance` and `canvas`/`accent` seeds T3 Code derives a palette
 #   from, plus optional `colors` overrides and custom `css` (see themes/tokyo-night.json, Tokyo
 #   Night Storm)
-# - tokyo-night's `css` gives sidebar threads two lines: icon and thread name, then muted project
-#   and host. Its rules match rows by position, so recheck the sidebar after a T3 Code bump
+# - tokyo-night's `css` gives sidebar threads two lines: icon and thread name, then the project in
+#   an outlined chip and, at the right, the muted host. Its rules match rows by position, so recheck
+#   the sidebar after a T3 Code bump
 # - Activation overwrites the copies, so a change made only in ~/.t3 is lost on the next deploy
 # - Try a theme live before committing it: `t3 theme set ./my-theme.json`, `t3 theme clear` to undo
 #
@@ -187,6 +190,10 @@ let
   keybindingsJson = pkgs.writeText "t3code-keybindings.json" (builtins.toJSON
     (map (b: { inherit (b) key command; } // lib.optionalAttrs (b.when != null) { inherit (b) when; })
       cfg.keybindings));
+
+  # Commands from dropped patches, whose rules are removed from keybindings.json
+  retiredCommands = pkgs.writeText "t3code-retired-commands.json" (builtins.toJSON
+    [ "thread.recent" "thread.recentReverse" ]);
 
   # Themes shipped with T3 Code; custom theme ids may not reuse them
   builtInThemes = [ "t3-chat" "grove" "ocean" "ember" "iris" ];
@@ -342,9 +349,10 @@ in
         default = [
           { key = "ctrl+arrowup"; command = "thread.previous"; }
           { key = "ctrl+arrowdown"; command = "thread.next"; }
-          # Commands added by patches/0002-feat-thread-recent-switching.patch
-          { key = "ctrl+tab"; command = "thread.recent"; }
-          { key = "ctrl+shift+tab"; command = "thread.recentReverse"; }
+          # Command added by patches/0002-feat-right-panel-switch.patch
+          { key = "ctrl+tab"; command = "rightPanel.switch"; }
+          # Command added by patches/0006-feat-thread-rename-shortcut.patch
+          { key = "f2"; command = "thread.rename"; when = "!terminalFocus"; }
         ];
       };
 
@@ -470,8 +478,10 @@ in
         f="$HOME/.t3/userdata/keybindings.json"
         if [ -f "$f" ]; then
           tmp="$(mktemp "$f.XXXXXX")"
-          if ${pkgs.jq}/bin/jq --slurpfile want ${keybindingsJson} \
-              '($want[0] | map(.key)) as $keys | map(select(.key as $k | $keys | index($k) | not)) + $want[0]' \
+          if ${pkgs.jq}/bin/jq --slurpfile want ${keybindingsJson} --slurpfile retired ${retiredCommands} \
+              '($want[0] | map(.key)) as $keys
+                | map(select((.key as $k | $keys | index($k) | not)
+                    and (.command as $c | $retired[0] | index($c) | not))) + $want[0]' \
               "$f" > "$tmp" && ! cmp -s "$tmp" "$f"; then
             mv "$tmp" "$f"
           else

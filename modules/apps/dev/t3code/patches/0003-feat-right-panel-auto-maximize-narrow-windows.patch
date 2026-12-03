@@ -8,7 +8,7 @@ closed or replaced in place (a file picked in the files explorer). The empty lau
 maximized. Un-maximizing works as before, until a surface is next opened.
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index bca4f356..0733da76 100644
+index 10bdc3c7..7ce3ed79 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -183,7 +183,10 @@ import { copyThreadReference } from "../lib/copyThreadReference";

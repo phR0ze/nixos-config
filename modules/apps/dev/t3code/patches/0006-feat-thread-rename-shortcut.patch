@@ -1,0 +1,619 @@
+feat(keybindings): rename the open thread from anywhere
+
+Adds `thread.rename`, which renames the open thread in a small dialog wherever focus is: message box,
+sidebar, right panel, browser preview, command palette, Settings. Upstream only renames in place, in
+the header or on a focused sidebar row, and either can be hidden (a maximized right panel, a closed
+sidebar). Focus returns to where it was.
+
+The key is seen before editors and lists that consume it, except in a file tree, which goes first: it
+renames files with F2 where that's enabled (upstream doesn't enable it yet). Nothing happens on an
+unsent draft, without a thread or permission, or while another dialog is open. Leave the key to
+terminal programs by binding it with `!terminalFocus`.
+
+No default key: bind it in Settings -> Keybindings or keybindings.json.
+
+diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
+index 7b230a44..4d8c920c 100644
+--- a/apps/desktop/src/preview/Manager.test.ts
++++ b/apps/desktop/src/preview/Manager.test.ts
+@@ -1003,6 +1003,17 @@ describe("PreviewManager", () => {
+         );
+         expect(focus).toHaveBeenCalledTimes(2);
+         expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.switch");
++
++        // The rename dialog takes typing, so the host needs the guest's keyboard focus.
++        yield* manager.setForwardedShortcuts([
++          { command: "thread.rename", shortcut: parseKeybindingShortcut("f2")! },
++        ]);
++        beforeInput(
++          { preventDefault } as never,
++          { ...key, meta: false, key: "F2", shift: false } as never,
++        );
++        expect(focus).toHaveBeenCalledTimes(3);
++        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.rename");
+         send.mockClear();
+         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+ 
+diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
+index 0326447b..a0a89c3e 100644
+--- a/apps/desktop/src/preview/Manager.ts
++++ b/apps/desktop/src/preview/Manager.ts
+@@ -1607,7 +1607,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+             forwarded.command === "workspace.focusNext" ||
+             forwarded.command === "workspace.focusPrevious" ||
+             forwarded.command === "preview.focusUrl" ||
+-            forwarded.command === "rightPanel.switch"
++            forwarded.command === "rightPanel.switch" ||
++            forwarded.command === "thread.rename"
+           ) {
+             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
+             host.focus();
+diff --git a/apps/web/src/components/RenameThreadDialog.browser.test.tsx b/apps/web/src/components/RenameThreadDialog.browser.test.tsx
+new file mode 100644
+index 00000000..5a8ed49a
+--- /dev/null
++++ b/apps/web/src/components/RenameThreadDialog.browser.test.tsx
+@@ -0,0 +1,248 @@
++import {
++  EnvironmentId,
++  type ResolvedKeybindingsConfig,
++  type ScopedThreadRef,
++  ThreadId,
++} from "@t3tools/contracts";
++import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
++import { AsyncResult } from "effect/reactivity";
++import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++const state = vi.hoisted(() => ({
++  keybindings: [] as ResolvedKeybindingsConfig,
++  target: null as { kind: "server"; threadRef: ScopedThreadRef } | { kind: "draft" } | null,
++  title: "Old title" as string | null,
++  canOperate: true,
++  update: vi.fn(),
++}));
++
++vi.mock("./chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
++vi.mock(import("../hooks/useShownThreadRouteTarget"), () => ({
++  useShownThreadRouteTarget: (() => ({ shownTarget: state.target, modalOpen: false })) as never,
++}));
++vi.mock(import("../state/entities"), async (original) => ({
++  ...(await original()),
++  readThreadTitle: () => state.title,
++}));
++vi.mock(import("../state/session"), async (original) => ({
++  ...(await original()),
++  readEnvironmentScope: () => state.canOperate,
++}));
++vi.mock(import("../state/server"), async (original) => {
++  const { Atom } = await import("effect/reactivity");
++  return {
++    ...(await original()),
++    primaryServerKeybindingsAtom: Atom.make(() => state.keybindings) as never,
++  };
++});
++vi.mock(import("../state/use-orchestration-command"), async (original) => ({
++  ...(await original()),
++  useOrchestrationCommand: (() => state.update) as never,
++}));
++
++import { render } from "../../test/render";
++import { openCommandPalette } from "../commandPaletteBus";
++import { useCommandPaletteStore } from "../commandPaletteStore";
++import { useComposerHandleContext } from "../composerHandleContext";
++import { AppRouteModal } from "./AppRouteModal";
++import { CommandPalette } from "./CommandPalette";
++import { RenameThreadDialogHost } from "./RenameThreadDialog";
++
++const threadRef = {
++  environmentId: EnvironmentId.make("environment"),
++  threadId: ThreadId.make("thread"),
++};
++const titleInput = () => page.getByRole("textbox", { name: "Thread title" });
++
++beforeEach(() => {
++  state.keybindings = compileResolvedKeybindingsConfig([
++    { key: "f2", command: "thread.rename", when: "!terminalFocus" },
++  ]);
++  state.target = { kind: "server", threadRef };
++  state.title = "Old title";
++  state.canOperate = true;
++  state.update.mockReset().mockResolvedValue(AsyncResult.success(undefined));
++});
++
++function Composer() {
++  const handle = useComposerHandleContext();
++  return (
++    <textarea
++      aria-label="Composer"
++      ref={(node) => {
++        if (handle) handle.current = { focusAtEnd: () => node?.focus() } as never;
++      }}
++    />
++  );
++}
++
++function app() {
++  return (
++    <>
++      <textarea
++        aria-label="Message"
++        // Editors that keep their own keys must not keep this one.
++        onKeyDown={(event) => event.stopPropagation()}
++      />
++      <div data-terminal-owner="drawer">
++        <textarea aria-label="Terminal" />
++      </div>
++      <RenameThreadDialogHost />
++    </>
++  );
++}
++
++describe("thread.rename", () => {
++  it("renames the open thread from a text box and returns focus to it", async () => {
++    await using screen = await render(app());
++    const message = screen.getByRole("textbox", { name: "Message" });
++    await message.click();
++    await userEvent.keyboard("{F2}");
++
++    await expect.element(titleInput()).toHaveFocus();
++    await expect.element(titleInput()).toHaveValue("Old title");
++    await userEvent.keyboard("  New title {Enter}");
++
++    await expect.element(titleInput()).not.toBeInTheDocument();
++    expect(state.update).toHaveBeenCalledExactlyOnceWith({
++      environmentId: threadRef.environmentId,
++      input: { threadId: threadRef.threadId, title: "New title" },
++    });
++    await expect.element(message).toHaveFocus();
++  });
++
++  it("keeps the title on Escape, unchanged titles and a second press", async () => {
++    await using screen = await render(app());
++    await screen.getByRole("textbox", { name: "Message" }).click();
++    await userEvent.keyboard("{F2}");
++    await titleInput().fill("Discarded");
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).toHaveValue("Discarded");
++    await userEvent.keyboard("{Escape}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).toHaveValue("Old title");
++    await userEvent.keyboard("{Enter}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++    expect(state.update).not.toHaveBeenCalled();
++  });
++
++  it("rejects an empty title without closing", async () => {
++    await using screen = await render(app());
++    await screen.getByRole("textbox", { name: "Message" }).click();
++    await userEvent.keyboard("{F2}");
++    await titleInput().fill("   ");
++    await userEvent.keyboard("{Enter}");
++    await expect.element(page.getByRole("alert")).toHaveTextContent("Thread title cannot be empty");
++    await expect.element(titleInput()).toBeInTheDocument();
++    expect(state.update).not.toHaveBeenCalled();
++  });
++
++  it("leaves the key to a focused terminal", async () => {
++    await using screen = await render(app());
++    const terminal = screen.getByRole("textbox", { name: "Terminal" });
++    await terminal.click();
++    const keys: boolean[] = [];
++    terminal.element().addEventListener("keydown", (event) => keys.push(event.defaultPrevented));
++    await userEvent.keyboard("{F2}");
++    expect(keys).toEqual([false]);
++    await expect.element(titleInput()).not.toBeInTheDocument();
++  });
++
++  it("goes after the file tree, which may rename a file with the key", async () => {
++    const tree = document.createElement("file-tree-container");
++    const row = document.createElement("button");
++    tree.attachShadow({ mode: "open" }).append(row);
++    document.body.append(tree);
++    using _tree = { [Symbol.dispose]: () => tree.remove() };
++    await using _screen = await render(app());
++
++    let renamesFiles = true;
++    row.addEventListener("keydown", (event) => {
++      if (!renamesFiles || event.key !== "F2") return;
++      event.preventDefault();
++      event.stopPropagation();
++    });
++    row.focus();
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++
++    renamesFiles = false;
++    row.focus();
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).toHaveValue("Old title");
++  });
++
++  it.each([
++    ["no thread", () => (state.target = null)],
++    ["an unsent draft", () => (state.target = { kind: "draft" })],
++    ["no permission", () => (state.canOperate = false)],
++    ["an unknown thread", () => (state.title = null)],
++  ])("does nothing with %s", async (_name, arrange) => {
++    arrange();
++    await using screen = await render(app());
++    await screen.getByRole("textbox", { name: "Message" }).click();
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++  });
++
++  it("does nothing while another dialog is open", async () => {
++    await using screen = await render(
++      <>
++        {app()}
++        <div data-slot="dialog-popup">
++          <button type="button">Other dialog</button>
++        </div>
++      </>,
++    );
++    await screen.getByRole("button", { name: "Other dialog" }).click();
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++  });
++
++  it("opens over Settings, and Escape closes only the dialog", async () => {
++    await using _screen = await render(
++      <>
++        <AppRouteModal label="Settings">
++          <input aria-label="Setting" />
++        </AppRouteModal>
++        <RenameThreadDialogHost />
++      </>,
++      { router: "/settings/general" },
++    );
++    const setting = page.getByRole("textbox", { name: "Setting" });
++    // Base UI takes initial focus a frame after opening; let it land first.
++    await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveFocus();
++    (setting.element() as HTMLElement).focus();
++    await userEvent.keyboard("{F2}");
++    await expect.element(titleInput()).toHaveFocus();
++    await userEvent.keyboard("{Escape}");
++    await expect.element(titleInput()).not.toBeInTheDocument();
++    await expect.element(setting).toBeVisible();
++    await expect.element(setting).toHaveFocus();
++  });
++
++  it("closes the command palette first and keeps focus from its composer", async () => {
++    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
++    await using screen = await render(
++      <>
++        <RenameThreadDialogHost />
++        <CommandPalette>
++          <Composer />
++        </CommandPalette>
++      </>,
++    );
++    const composer = screen.getByRole("textbox", { name: "Composer" });
++    await composer.click();
++    openCommandPalette();
++    await expect.element(page.getByTestId("command-palette")).toBeVisible();
++    await userEvent.keyboard("{F2}");
++    await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
++    await expect.element(titleInput()).toHaveFocus();
++    await userEvent.keyboard("From palette{Enter}");
++    expect(state.update).toHaveBeenCalledOnce();
++    await expect.element(composer).toHaveFocus();
++  });
++});
+diff --git a/apps/web/src/components/RenameThreadDialog.tsx b/apps/web/src/components/RenameThreadDialog.tsx
+new file mode 100644
+index 00000000..1ea84ea2
+--- /dev/null
++++ b/apps/web/src/components/RenameThreadDialog.tsx
+@@ -0,0 +1,209 @@
++import { scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  isAtomCommandInterrupted,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
++import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { useEffect, useEffectEvent, useRef, useState } from "react";
++
++import { isCommandPaletteOpen } from "../commandPaletteBus";
++import { dispatchCommandPalette, getCommandPaletteOpener } from "../commandPaletteStore";
++import { useComposerDraftStore } from "../composerDraftStore";
++import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
++import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
++import { readThreadTitle } from "../state/entities";
++import { readEnvironmentScope } from "../state/session";
++import { threadEnvironment } from "../state/threads";
++import { useOrchestrationCommand } from "../state/use-orchestration-command";
++import { resolveActiveThreadRouteRef } from "../threadRoutes";
++import { threadShortcutContext } from "./Sidebar.logic";
++import { Button } from "./ui/button";
++import {
++  Dialog,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "./ui/dialog";
++import { Input } from "./ui/input";
++import { toastManager } from "./ui/toast";
++
++interface RenameRequest {
++  readonly threadRef: ScopedThreadRef;
++  readonly title: string;
++  readonly opener: HTMLElement | null;
++}
++
++// Settings and Usage are dialogs too, but the thread behind them stays the open one.
++const BLOCKING_DIALOG_SELECTOR =
++  '[data-slot="dialog-popup"]:not([data-app-modal], [data-closed]), [data-slot="alert-dialog-popup"]:not([data-closed])';
++
++// The tree's rows sit in its shadow root, so events on them target the host outside it.
++function isInFileTree(event: KeyboardEvent): boolean {
++  return event.target instanceof Element && event.target.closest("file-tree-container") !== null;
++}
++
++/**
++ * `thread.rename`: renames the open thread in a dialog, wherever focus is. The header and sidebar
++ * rename in place instead, but either can be hidden (a maximized right panel, a closed sidebar).
++ */
++export function RenameThreadDialogHost() {
++  const { shownTarget } = useShownThreadRouteTarget();
++  const draftId = shownTarget?.kind === "draft" ? shownTarget.draftId : null;
++  const draft = useComposerDraftStore((store) =>
++    draftId === null ? null : store.getDraftSession(draftId),
++  );
++  const promotedDraft = useComposerDraftStore((store) =>
++    draftId === null ? null : store.getPromotedDraftRedirect(draftId),
++  );
++  const threadRef = resolveActiveThreadRouteRef(shownTarget, draft, promotedDraft);
++  const [request, setRequest] = useState<RenameRequest | null>(null);
++
++  /** Returns false when there is nothing to rename here, so the key keeps its other uses. */
++  const startRename = useEffectEvent((): boolean => {
++    if (request !== null) return true;
++    if (threadRef === null || document.querySelector(BLOCKING_DIALOG_SELECTOR) !== null) {
++      return false;
++    }
++    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return false;
++    const title = readThreadTitle(threadRef);
++    if (title === null) return false;
++    const opener =
++      getCommandPaletteOpener() ??
++      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
++    if (isCommandPaletteOpen()) dispatchCommandPalette({ _tag: "SetOpen", open: false });
++    setRequest({ threadRef, title, opener });
++    return true;
++  });
++  const handleShortcut = useEffectEvent((event: KeyboardEvent): boolean => {
++    if (event.isComposing) return false;
++    if (!event.repeat && !startRename()) return false;
++    event.preventDefault();
++    event.stopPropagation();
++    return true;
++  });
++  const readContext = useEffectEvent(() => threadShortcutContext(threadRef));
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the rename shortcut and its desktop menu action for the app's lifetime
++  useEffect(() => {
++    const commands = { "thread.rename": (event: KeyboardEvent) => handleShortcut(event) };
++    const context = () => readContext();
++    const disposers = [
++      // Capture phase, ahead of editors and lists that consume the key themselves.
++      registerCommands(commands, { capture: true, context, when: (event) => !isInFileTree(event) }),
++      // The file tree renames files with F2 where that is enabled, so it goes first.
++      registerCommands(commands, { context, when: isInFileTree }),
++      // A focused desktop browser page forwards the shortcut as a menu action.
++      registerMenuAction("thread.rename", () => void startRename()),
++    ];
++    return () => {
++      for (const dispose of disposers) dispose();
++    };
++  }, []);
++
++  if (request === null) return null;
++  return (
++    <RenameThreadDialog
++      key={scopedThreadKey(request.threadRef)}
++      request={request}
++      onClose={() => setRequest(null)}
++    />
++  );
++}
++
++function RenameThreadDialog({
++  request,
++  onClose,
++}: {
++  readonly request: RenameRequest;
++  readonly onClose: () => void;
++}) {
++  const gt = useGT();
++  const inputRef = useRef<HTMLInputElement>(null);
++  const [title, setTitle] = useState(request.title);
++  const [error, setError] = useState<string | null>(null);
++  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
++    reportFailure: false,
++  });
++
++  const save = () => {
++    const trimmed = title.trim();
++    if (trimmed.length === 0) {
++      setError(gt("Thread title cannot be empty"));
++      return;
++    }
++    onClose();
++    if (trimmed === request.title) return;
++    void updateThreadMetadata({
++      environmentId: request.threadRef.environmentId,
++      input: { threadId: request.threadRef.threadId, title: trimmed },
++    }).then((result) => {
++      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
++      const failure = squashAtomCommandFailure(result);
++      toastManager.add({
++        type: "error",
++        title: gt("Failed to rename thread"),
++        description: failure instanceof Error ? failure.message : gt("An error occurred."),
++      });
++    });
++  };
++
++  return (
++    <Dialog
++      open
++      onOpenChange={(open) => {
++        if (!open) onClose();
++      }}
++    >
++      <DialogPopup
++        className="sm:max-w-md"
++        data-rename-thread-dialog=""
++        initialFocus={inputRef}
++        finalFocus={() => (request.opener?.isConnected ? request.opener : true)}
++      >
++        <form
++          className="flex min-h-0 flex-col"
++          onSubmit={(event) => {
++            event.preventDefault();
++            save();
++          }}
++        >
++          <DialogHeader>
++            <DialogTitle>
++              <T>Rename thread</T>
++            </DialogTitle>
++          </DialogHeader>
++          <DialogPanel>
++            <Input
++              ref={inputRef}
++              nativeInput
++              aria-label={gt("Thread title")}
++              aria-invalid={error !== null}
++              value={title}
++              onChange={(event) => {
++                setTitle(event.target.value);
++                setError(null);
++              }}
++              onFocus={(event) => event.currentTarget.select()}
++            />
++            {error ? (
++              <p role="alert" className="text-destructive text-sm">
++                {error}
++              </p>
++            ) : null}
++          </DialogPanel>
++          <DialogFooter>
++            <Button type="button" variant="outline" onClick={onClose}>
++              <T>Cancel</T>
++            </Button>
++            <Button type="submit">
++              <T>Rename</T>
++            </Button>
++          </DialogFooter>
++        </form>
++      </DialogPopup>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+index 2cc48346..37bd08b1 100644
+--- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
++++ b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+@@ -66,6 +66,7 @@ const PREVIEW_FORWARDED_COMMANDS = [
+   "rightPanel.toggleMaximized",
+   "rightPanel.new",
+   "rightPanel.close",
++  "thread.rename",
+   "preview.focusUrl",
+   "preview.zoomIn",
+   "preview.zoomOut",
+diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+index 99ef2083..cb5571b6 100644
+--- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
++++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+@@ -73,6 +73,8 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+   "navigation.forward",
+   "thread.previous",
+   "thread.next",
++  // Only opens a dialog; the reader still has to confirm the new title there.
++  "thread.rename",
+   ...THREAD_JUMP_KEYBINDING_COMMANDS,
+   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+ ]);
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index 21a4f263..14a3c8f2 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -516,6 +516,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "thread.next": msg("Thread: Next"),
+   "thread.settle": msg("Thread: Settle"),
+   "thread.pin": msg("Thread: Pin"),
++  "thread.rename": msg("Thread: Rename"),
+   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
+   "thread.undo": msg("Thread: Undo"),
+ };
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index 4ddab939..e95c4003 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -32,6 +32,7 @@ import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
+ import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
+ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
+ import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
++import { RenameThreadDialogHost } from "../components/RenameThreadDialog";
+ import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
+ import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
+ import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
+@@ -204,6 +205,7 @@ function RootRouteBranch() {
+       <SshPasswordPromptDialog />
+       <SnapShotCoordinator />
+       <ReopenClosedViewShortcut />
++      <RenameThreadDialogHost />
+       <ConfirmDialogHost />
+       <WorktreeLayoutApprovalDialogHost />
+       <CustomSnoozeDialogHost />
+diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
+index 2492943d..c91365e1 100644
+--- a/apps/web/src/state/entities.ts
++++ b/apps/web/src/state/entities.ts
+@@ -357,6 +357,14 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell |
+   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+ }
+ 
++/** Idle subagent threads have no shell; an open one's title is in its detail. */
++export function readThreadTitle(ref: ScopedThreadRef): string | null {
++  const shell = readThreadShell(ref);
++  if (shell !== null) return shell.title;
++  const detail = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref));
++  return detail?.projection.thread.title ?? null;
++}
++
+ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
+   return waitForAtomValue({
+     registry: appAtomRegistry,
+diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
+index 5456efd1..4b38635c 100644
+--- a/docs/user/keybindings.md
++++ b/docs/user/keybindings.md
+@@ -81,6 +81,7 @@ The last matching rule in `keybindings.json` wins, even across different command
+ ## Commands with special behavior
+ 
+ - `thread.stop`: Interrupts the running turn (unbound by default).
++- `thread.rename`: Renames the open thread in a dialog, wherever focus is (unbound by default). Bind it with `!terminalFocus` to leave the key to terminal programs.
+ - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+ - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
+ - `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index aba15125..fbc94f25 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -43,6 +43,7 @@ const THREAD_KEYBINDING_COMMANDS = [
+   "thread.copyReference",
+   "thread.settle",
+   "thread.pin",
++  "thread.rename",
+   "thread.regenerateTitle",
+   "thread.undo",
+   ...THREAD_JUMP_KEYBINDING_COMMANDS,

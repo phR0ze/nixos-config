@@ -6,7 +6,7 @@ launcher included, so picking one doesn't resize it). It follows the window and 
 panel is resized by hand; that thread's remembered width then wins as before.
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 0733da76..de25b4fa 100644
+index 7ce3ed79..d5deb1a9 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -186,6 +186,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
@@ -17,7 +17,7 @@ index 0733da76..de25b4fa 100644
  } from "../rightPanelLayout";
  import { PopoverCreateHandle } from "./ui/popover";
  import {
-@@ -4288,6 +4289,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4291,6 +4292,9 @@ export default function ChatView(props: ChatViewProps) {
            sheet={shouldUsePlanSidebarSheet}
            workspaceLayoutElement={workspaceLayoutElement}
            widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}

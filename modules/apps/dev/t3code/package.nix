@@ -17,9 +17,10 @@
 # - Added x11-snap-shot.nix (our Rust helper in x11-snap-shot/), passed to the app through
 #   T3CODE_X11_CAPTURE_HELPER_PATH in the wrapper below, and
 #   patches/0001-feat-snapshot-x11-capture.patch, which makes the desktop app use it on X11
-# - patches/0002-feat-thread-recent-switching.patch: `thread.recent`/`thread.recentReverse`
-#   keybinding commands for Ctrl+Tab style switching between recently used threads (web app only:
-#   apps/web/src/threadRecency.ts, wired into the sidebar's thread shortcut handler)
+# - patches/0002-feat-right-panel-switch.patch: `rightPanel.switch` keybinding command, going between
+#   the chat and the right panel (apps/web/src/lib/rightPanelSwitch.ts): moves focus when they're side
+#   by side, hides a panel covering the chat, shows a hidden one. Threads and drafts only. Also
+#   forwarded from browser previews, which needs the desktop app
 # - patches/0003-feat-right-panel-auto-maximize-narrow-windows.patch: the right panel opens maximized
 #   in windows up to 1920px wide, whatever it shows (diff, files, terminal, browser, pull request,
 #   ...) and however it's opened; the width is RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY in
@@ -27,14 +28,12 @@
 # - patches/0004-feat-right-panel-half-width-wide-windows.patch: in wider windows the right panel
 #   defaults to half of the space beside the sidebar (RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION, same
 #   file). A width the user dragged in that thread still wins. Depends on 0003
-# - patches/0005-feat-thread-clear.patch: "Clear thread" in the thread menu and command palette
-#   resets a thread in place (no messages, fresh provider session, no linked PRs/issues) but keeps
-#   its name, project, branch and files (apps/web/src/lib/clearThread.ts). On the server, the next
-#   message starts Claude as `/clear` does (contextBoundary.ts) and is the start that rewinding with
-#   files goes back to (CheckpointRollbackService.ts)
-# - patches/0006-fix-server-skip-vopono-interfaces.patch: the server no longer advertises vopono's
+# - patches/0005-fix-server-skip-vopono-interfaces.patch: the server no longer advertises vopono's
 #   `vo_*` veth address (10.200.x.1, only reachable on its own host) as a LAN route, which clients
 #   saved as "found automatically" with no way to remove it (apps/server/src/startupAccess.ts)
+# - patches/0006-feat-thread-rename-shortcut.patch: `thread.rename` keybinding command, renaming the
+#   open thread in a dialog wherever focus is (apps/web/src/components/RenameThreadDialog.tsx). A
+#   file tree gets the key first. Also forwarded from browser previews, which needs the desktop app
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -49,9 +48,9 @@
 #      nix build -f ./build.nix
 # 3. Do the same for `cargoHash` in resource-monitor.nix if its Rust sources changed
 # 4. Rebase patches/ if they no longer apply (apps/desktop/src/snapShot/ changes often; 0002
-#    touches the sidebar's thread shortcut handler and the composer's command keys; 0003 sits
-#    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts; 0005
-#    touches the thread menus, useThreadActions.ts and relies on waitForRevertedMessage)
+#    splits the popup check out of workspaceFocus.ts's `move` and adds to the command lists; 0003 sits
+#    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts; 0006
+#    adds to the same command lists as 0002 and relies on the `file-tree-container` element name)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {

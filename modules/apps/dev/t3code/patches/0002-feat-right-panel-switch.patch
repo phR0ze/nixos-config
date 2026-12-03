@@ -1,0 +1,494 @@
+feat(right-panel): shortcut to switch between the chat and the right panel
+
+Adds `rightPanel.switch`, which goes to the right panel from the chat and back:
+
+- Panel beside the chat: moves focus between the two (from anywhere else, to the panel), to the
+  control last used there, leaving the layout alone.
+- Panel covering the chat (maximized, or the narrow layout's sheet): hides it and focuses the
+  composer. Unlike `rightPanel.toggle`, its maximized state is kept for switching back and its
+  browser or device doesn't move to a floating window.
+- Panel hidden: shows it as it was left (the launcher when it has no tabs) and focuses it.
+
+It works from the composer, terminals, side chats, HTML files and a focused desktop browser page,
+acts once while held, and does nothing while a dialog or popup holds focus. Threads and drafts only.
+
+No default key: bind it in Settings -> Keybindings or keybindings.json.
+
+diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
+index ff5a9fd5..7b230a44 100644
+--- a/apps/desktop/src/preview/Manager.test.ts
++++ b/apps/desktop/src/preview/Manager.test.ts
+@@ -992,6 +992,17 @@ describe("PreviewManager", () => {
+         );
+         expect(focus).toHaveBeenCalledOnce();
+         expect(send).toHaveBeenCalledTimes(2);
++
++        // Switching moves focus to the chat, so the host needs the guest's keyboard focus.
++        yield* manager.setForwardedShortcuts([
++          { command: "rightPanel.switch", shortcut: parseKeybindingShortcut("ctrl+tab")! },
++        ]);
++        beforeInput(
++          { preventDefault } as never,
++          { ...key, meta: false, control: true, key: "Tab", shift: false } as never,
++        );
++        expect(focus).toHaveBeenCalledTimes(2);
++        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.switch");
+         send.mockClear();
+         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+ 
+diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
+index eaa2f51d..0326447b 100644
+--- a/apps/desktop/src/preview/Manager.ts
++++ b/apps/desktop/src/preview/Manager.ts
+@@ -1606,7 +1606,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+           if (
+             forwarded.command === "workspace.focusNext" ||
+             forwarded.command === "workspace.focusPrevious" ||
+-            forwarded.command === "preview.focusUrl"
++            forwarded.command === "preview.focusUrl" ||
++            forwarded.command === "rightPanel.switch"
+           ) {
+             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
+             host.focus();
+diff --git a/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx b/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx
+new file mode 100644
+index 00000000..5988e7e1
+--- /dev/null
++++ b/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx
+@@ -0,0 +1,170 @@
++import { createMemoryHistory } from "@tanstack/react-router";
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import {
++  compileResolvedKeybindingsConfig,
++  mergeWithDefaultKeybindings,
++} from "@t3tools/shared/keybindings";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import { AppRoot } from "~/AppRoot";
++// The route loads ChatView lazily; importing it here keeps its slow first transform out of the
++// test's timeout.
++import "~/components/ChatView";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { startWorkspaceFocus } from "~/lib/workspaceFocus";
++import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
++import { getRouter } from "~/router";
++import {
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../test/fakeEnvironment";
++import { act, render } from "../../test/render";
++
++// The socket is the only fake layer.
++vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
++  const [actual, { fakeDriver }, Layer] = await Promise.all([
++    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++    import("../../test/fakeEnvironment"),
++    import("effect/Layer"),
++  ]);
++  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++});
++
++vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
++  ...(await original()),
++  trackRpcRequestSent: () => {},
++}));
++
++// A file of its own, as what the first test loads (keybindings, threads) stays for the whole file.
++const keybindings = mergeWithDefaultKeybindings(
++  compileResolvedKeybindingsConfig([{ key: "ctrl+tab", command: "rightPanel.switch" }]),
++);
++
++const parent = threadWithHistory("switch-parent", 1);
++const side = {
++  ...threadWithHistory("switch-side", 1),
++  sideChatOf: parent.id,
++  olderSettled: true as const,
++};
++const thread = threadWithHistory("switch-dialog", 1);
++
++it("rightPanel.switch moves between the chat and the right panel", async () => {
++  await page.viewport(1400, 900);
++  using _environment = installFakeEnvironment([parent, side, thread], {
++    keybindings,
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
++  useRightPanelStore.getState().openThread(parentRef, side.id);
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
++  );
++  await router.load();
++  await using screen = await render(<AppRoot router={router} />, {
++    // AppRoot brings its own router.
++    router: false,
++  });
++  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
++  const mainEditor = screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
++  const sideEditor = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
++  const panel = () =>
++    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, parentRef);
++  const press = () => userEvent.keyboard("{Control>}{Tab}{/Control}");
++  await expect.element(sideEditor).toBeVisible();
++  act(() => useRightPanelStore.getState().setMaximized(parentRef, false));
++  await userEvent.click(mainEditor);
++
++  // Side by side, only focus moves, also out of a chat nested in the panel.
++  await press();
++  await expect.element(sideEditor).toHaveFocus();
++  await press();
++  await expect.element(mainEditor).toHaveFocus();
++  expect(panel()).toMatchObject({ isOpen: true });
++  expect(panel().maximized).toBeUndefined();
++
++  // Hidden: shown again as it was left.
++  act(() => useRightPanelStore.getState().close(parentRef));
++  await userEvent.click(mainEditor);
++  await press();
++  await expect.element(sideEditor).toHaveFocus();
++  expect(panel().isOpen).toBe(true);
++
++  // Maximized, the chat is covered: hide the panel, and come back to it maximized.
++  act(() => useRightPanelStore.getState().setMaximized(parentRef, true));
++  await press();
++  await expect.element(mainEditor).toHaveFocus();
++  expect(panel()).toMatchObject({ isOpen: false, maximized: true });
++  await press();
++  await expect.element(sideEditor).toHaveFocus();
++  expect(panel()).toMatchObject({ isOpen: true, maximized: true });
++
++  // Holding the key switches once.
++  const repeat = new KeyboardEvent("keydown", {
++    key: "Tab",
++    code: "Tab",
++    ctrlKey: true,
++    repeat: true,
++    bubbles: true,
++    cancelable: true,
++  });
++  sideEditor.element().dispatchEvent(repeat);
++  expect(repeat.defaultPrevented).toBe(true);
++  expect(panel().isOpen).toBe(true);
++
++  // Narrow layout: an unmaximized panel is a sheet over the chat.
++  act(() => useRightPanelStore.getState().setMaximized(parentRef, false));
++  await page.viewport(900, 900);
++  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
++  await press();
++  await expect.element(mainEditor).toHaveFocus();
++  expect(panel().isOpen).toBe(false);
++});
++
++it("rightPanel.switch leaves focus in an open dialog", async () => {
++  await page.viewport(1400, 900);
++  using _environment = installFakeEnvironment([parent, side, thread], {
++    keybindings,
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, {
++    // AppRoot brings its own router.
++    router: false,
++  });
++  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++  const dialog = document.createElement("div");
++  dialog.setAttribute("role", "dialog");
++  dialog.tabIndex = -1;
++  dialog.textContent = "Confirm";
++  document.body.append(dialog);
++  using _dialog = { [Symbol.dispose]: () => dialog.remove() };
++  const isOpen = () =>
++    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).isOpen;
++
++  dialog.focus();
++  await userEvent.keyboard("{Control>}{Tab}{/Control}");
++  expect(isOpen()).toBe(false);
++  expect(document.activeElement).toBe(dialog);
++
++  // Without it, a thread whose panel has no tabs gets the launcher.
++  dialog.remove();
++  await userEvent.click(page.getByTestId("composer-editor"));
++  await userEvent.keyboard("{Control>}{Tab}{/Control}");
++  expect(isOpen()).toBe(true);
++});
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index bca4f356..10bdc3c7 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -2554,6 +2554,7 @@ export default function ChatView(props: ChatViewProps) {
+     onOpenToolDiffStable,
+     openChangesFromThreadPanelStable,
+     openFileSurfaceStable,
++    switchRightPanelFromPanelStable,
+     toggleRightPanelMaximizedStable,
+     toggleRightPanelStable,
+     toggleThreadPanelStable,
+@@ -3000,6 +3001,7 @@ export default function ChatView(props: ChatViewProps) {
+     if (embedded || backgroundThread) return;
+     return window.desktopBridge?.onMenuAction((action) => {
+       if (action === "rightPanel.toggle") toggleRightPanelStable();
++      else if (action === "rightPanel.switch") switchRightPanelFromPanelStable();
+       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
+       else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
+     });
+@@ -3007,6 +3009,7 @@ export default function ChatView(props: ChatViewProps) {
+     embedded,
+     backgroundThread,
+     toggleRightPanelStable,
++    switchRightPanelFromPanelStable,
+     toggleRightPanelMaximizedStable,
+     closeActiveRightPanelSurfaceStable,
+   ]);
+diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+index 40b5d40b..2cc48346 100644
+--- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
++++ b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+@@ -62,6 +62,7 @@ const PREVIEW_FORWARDED_COMMANDS = [
+   "workspace.focusPrevious",
+   "sidebar.toggle",
+   "rightPanel.toggle",
++  "rightPanel.switch",
+   "rightPanel.toggleMaximized",
+   "rightPanel.new",
+   "rightPanel.close",
+diff --git a/apps/web/src/components/chat/useChatShortcuts.ts b/apps/web/src/components/chat/useChatShortcuts.ts
+index d3b0ccff..c2c609bc 100644
+--- a/apps/web/src/components/chat/useChatShortcuts.ts
++++ b/apps/web/src/components/chat/useChatShortcuts.ts
+@@ -25,6 +25,7 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
+ /** Window-level commands the main chat still runs while focus is in its side chat pane. */
+ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+   "rightPanel.toggle",
++  "rightPanel.switch",
+   "rightPanel.close",
+   "rightPanel.toggleMaximized",
+ ]);
+diff --git a/apps/web/src/components/chat/useRightPanelActions.ts b/apps/web/src/components/chat/useRightPanelActions.ts
+index efb7f5c1..bf3631e3 100644
+--- a/apps/web/src/components/chat/useRightPanelActions.ts
++++ b/apps/web/src/components/chat/useRightPanelActions.ts
+@@ -24,6 +24,7 @@ import {
+   type RightPanelSurface,
+   useRightPanelStore,
+ } from "../../rightPanelStore";
++import { switchRightPanel } from "../../lib/rightPanelSwitch";
+ import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
+ import { setActivePreviewTab } from "../../previewStateStore";
+ import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
+@@ -247,6 +248,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+     focusActivePanelTerminal(activeThreadRef);
+   };
+   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
++  const switchRightPanelFromPanelStable = useStableCallback(() => {
++    if (activeThreadRef) switchRightPanel(activeThreadRef, { fromPanel: true });
++  });
+   const toggleThreadPanel = () => {
+     if (!activeThreadRef) return;
+     const store = useRightPanelStore.getState();
+@@ -326,6 +330,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+ 
+   const shortcuts = {
+     "rightPanel.toggle": () => toggleRightPanel(),
++    "rightPanel.switch": ({ event }) => {
++      if (!activeThreadRef) return false;
++      if (!event.repeat) switchRightPanel(activeThreadRef);
++    },
+     "rightPanel.toggleMaximized": ({ event }) => {
+       if (!event.repeat) toggleRightPanelMaximized();
+     },
+@@ -355,6 +363,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+     onToggleDiffStable,
+     openChangesFromThreadPanelStable,
+     openFileSurfaceStable,
++    switchRightPanelFromPanelStable,
+     toggleRightPanelMaximizedStable,
+     toggleRightPanelStable,
+     toggleThreadPanelStable,
+diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+index af079bab..99ef2083 100644
+--- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
++++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+@@ -64,6 +64,7 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+   "chat.find",
+   "sidebar.toggle",
+   "rightPanel.toggle",
++  "rightPanel.switch",
+   "rightPanel.toggleMaximized",
+   "threadPanel.toggle",
+   "terminal.toggle",
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index d69de91e..21a4f263 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -474,6 +474,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "terminal.previous": msg("Terminal: Previous"),
+   "terminal.next": msg("Terminal: Next"),
+   "rightPanel.toggle": msg("Right Panel: Toggle"),
++  "rightPanel.switch": msg("Right Panel: Switch Between Chat and Panel"),
+   "rightPanel.new": msg("Right Panel: New"),
+   "threadPanel.toggle": msg("Thread Panel: Toggle"),
+   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
+diff --git a/apps/web/src/lib/rightPanelSwitch.ts b/apps/web/src/lib/rightPanelSwitch.ts
+new file mode 100644
+index 00000000..79c8b881
+--- /dev/null
++++ b/apps/web/src/lib/rightPanelSwitch.ts
+@@ -0,0 +1,58 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
++import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
++import { isPreviewFocused } from "./previewFocus";
++import { focusActivePanelTerminal } from "./terminalFocus";
++import {
++  isWorkspaceFocusHeld,
++  requestWorkspaceContentFocus,
++  requestWorkspaceFocus,
++} from "./workspaceFocus";
++
++/** A side chat nests chat areas inside the panel, so any panel ancestor counts. */
++function isRightPanelFocused(): boolean {
++  return (
++    isPreviewFocused() || document.activeElement?.closest('[data-workspace-area="panel"]') != null
++  );
++}
++
++/**
++ * Switches between the chat and the right panel, for `rightPanel.switch`.
++ *
++ * - Panel hidden: shows it as it was left and focuses it.
++ * - Panel covering the chat (maximized, or the narrow layout's sheet): hides it and focuses the
++ *   chat. Unlike closing it, its maximized state is kept for switching back, and its browser or
++ *   device doesn't move to a floating window.
++ * - Panel beside the chat: moves focus between the two and leaves the layout alone.
++ *
++ * Does nothing while a dialog or popup holds focus. `fromPanel` is for a focused desktop browser
++ * page, whose renderer focus is stale.
++ */
++export function switchRightPanel(
++  threadRef: ScopedThreadRef,
++  options: { readonly fromPanel?: boolean } = {},
++): void {
++  const store = useRightPanelStore.getState();
++  const panel = selectThreadRightPanelState(store.byThreadKey, threadRef);
++  const maximized = panel.maximized === true;
++  const sheet =
++    panel.isOpen && !maximized && window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
++  // The sheet is itself a dialog, and leaving it is the point.
++  if (!sheet && isWorkspaceFocusHeld()) return;
++  if (!panel.isOpen) {
++    store.show(threadRef);
++    focusActivePanelTerminal(threadRef);
++    return;
++  }
++  if (maximized || sheet) {
++    store.close(threadRef);
++    requestWorkspaceContentFocus();
++    return;
++  }
++  if (options.fromPanel === true || isRightPanelFocused()) {
++    requestWorkspaceContentFocus();
++    return;
++  }
++  requestWorkspaceFocus({ area: "panel" });
++  focusActivePanelTerminal(threadRef);
++}
+diff --git a/apps/web/src/lib/workspaceFocus.ts b/apps/web/src/lib/workspaceFocus.ts
+index 969b71b8..b1079b73 100644
+--- a/apps/web/src/lib/workspaceFocus.ts
++++ b/apps/web/src/lib/workspaceFocus.ts
+@@ -236,7 +236,8 @@ export function createWorkspaceFocusController(doc: Document) {
+     }
+     return focusArea(area, restore);
+   };
+-  const move = (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
++  // Whether a dialog or popup holds focus, so area moves must leave it there.
++  const focusHold = (closingPalette = false) => {
+     // HTML context menus close on blur, unlike modal dialogs and Base UI popups.
+     dismissContextMenu(false);
+     // A palette closes before running its command. Other popups keep their focus boundary.
+@@ -253,15 +254,17 @@ export function createWorkspaceFocusController(doc: Document) {
+     if (activePopup && !activePopup.closest(AREA_SELECTOR)) boundaries.push(activePopup);
+     // A modal keeps focus wherever it is; any other popup only while it holds focus,
+     // so hover popups and notifications never swallow the key.
+-    if (
+-      boundaries.some(
+-        (boundary) =>
+-          !(closingPalette && boundary.closest("[data-command-palette]")) &&
+-          (boundary.matches('[aria-modal="true"]') || boundary.contains(doc.activeElement)) &&
+-          isWorkspaceElementVisible(boundary),
+-      )
+-    )
+-      return false;
++    const held = boundaries.some(
++      (boundary) =>
++        !(closingPalette && boundary.closest("[data-command-palette]")) &&
++        (boundary.matches('[aria-modal="true"]') || boundary.contains(doc.activeElement)) &&
++        isWorkspaceElementVisible(boundary),
++    );
++    return { held, appModal };
++  };
++  const move = (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
++    const { held, appModal } = focusHold(closingPalette);
++    if (held) return false;
+     const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
+       .filter(isWorkspaceElementVisible)
+       .sort(
+@@ -368,6 +371,7 @@ export function createWorkspaceFocusController(doc: Document) {
+       cancelRequest();
+       return move(direction, fromArea, closingPalette);
+     },
++    isHeld: () => focusHold().held,
+     focus,
+     request,
+     dispose: () => {
+@@ -419,6 +423,11 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolea
+   return controller?.move(direction, fromArea) ?? false;
+ }
+ 
++/** Whether a dialog or popup holds focus. Dismisses an open context menu, as an area move does. */
++export function isWorkspaceFocusHeld(): boolean {
++  return controller?.isHeld() ?? false;
++}
++
+ /** Explicit user actions request focus after React has committed the destination. */
+ export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
+   focusRequestVersion++;
+diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
+index fc2f5f04..5456efd1 100644
+--- a/docs/user/keybindings.md
++++ b/docs/user/keybindings.md
+@@ -83,6 +83,7 @@ The last matching rule in `keybindings.json` wins, even across different command
+ - `thread.stop`: Interrupts the running turn (unbound by default).
+ - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+ - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
++- `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
+ - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+ - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
+ 
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index 855afb74..aba15125 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -69,6 +69,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
+   "terminal.previous",
+   "terminal.next",
+   "rightPanel.toggle",
++  "rightPanel.switch",
+   "rightPanel.new",
+   "threadPanel.toggle",
+   "rightPanel.toggleMaximized",
