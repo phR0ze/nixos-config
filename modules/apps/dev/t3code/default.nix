@@ -68,10 +68,12 @@
 # `keybindings` are merged into each user's ~/.t3/userdata/keybindings.json on every activation and
 # login, by `key`: a declared rule replaces all rules with that key, and every other rule (T3 Code's
 # seeded defaults, shortcuts set in Settings → Keybindings) is kept. T3 Code watches the file, so
-# the change applies without a restart. The defaults make Ctrl+Up/Down step to the thread above or
+# the change applies without a restart. The app uses this machine's file when paired with this
+# machine's server (patch 0008; upstream uses the first server connected). The defaults make
+# Ctrl+Up/Down step to the thread above or
 # below in the sidebar's order (`thread.previous`/`thread.next`, not `navigation.back`/`forward`,
-# which follow visit history), everywhere (also in text boxes and the terminal, where those keys
-# lose their own meaning). Ctrl+Tab switches between the chat and the right panel
+# which follow visit history), wrapping around at either end of the list (patch 0007), everywhere
+# (also in text boxes and the terminal, where those keys lose their own meaning). Ctrl+Tab switches between the chat and the right panel
 # (`rightPanel.switch`, from this repo's patch 0002): it moves focus when they're side by side, hides
 # a panel that covers the chat (maximized) and shows a hidden one again. F2 renames the open thread in a dialog
 # (`thread.rename`, from patch 0006) wherever focus is, except in a terminal, whose programs use F2

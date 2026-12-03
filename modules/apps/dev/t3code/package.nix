@@ -34,6 +34,11 @@
 # - patches/0006-feat-thread-rename-shortcut.patch: `thread.rename` keybinding command, renaming the
 #   open thread in a dialog wherever focus is (apps/web/src/components/RenameThreadDialog.tsx). A
 #   file tree gets the key first. Also forwarded from browser previews, which needs the desktop app
+# - patches/0007-feat-thread-traversal-wrap.patch: `thread.previous`/`thread.next` wrap around at the
+#   ends of the thread list (apps/web/src/components/Sidebar.logic.ts)
+# - patches/0008-fix-keybindings-prefer-local-service.patch: with the desktop app's local environment
+#   off, its shortcuts come from this machine's server instead of whichever paired server is first in
+#   its list and connected (apps/web/src/state/server.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files

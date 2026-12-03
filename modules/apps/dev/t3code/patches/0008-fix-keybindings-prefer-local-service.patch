@@ -1,0 +1,97 @@
+fix(keybindings): use this computer's service's shortcuts without a local environment
+
+With the local environment off, the desktop app takes its shortcuts from the first connected
+environment in its catalog, so another machine's keybindings.json could decide them. Prefer the
+background service sharing the app's T3 home (`localEnvironmentIdAtom`, as themes already do). Without
+one in the catalog, the first connected environment is used as before.
+
+diff --git a/apps/web/src/state/server.test.ts b/apps/web/src/state/server.test.ts
+index 4d4404c0..6de9ea63 100644
+--- a/apps/web/src/state/server.test.ts
++++ b/apps/web/src/state/server.test.ts
+@@ -1,14 +1,19 @@
+-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
++import {
++  AVAILABLE_CONNECTION_STATE,
++  type EnvironmentConnectionPhase,
++} from "@t3tools/client-runtime/connection";
+ import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+ 
+ import { resolveShortcutCommand } from "../keybindings";
+-import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
++import { environmentCatalog } from "../connection/catalog";
++import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
+ import {
+   createShortcutKeybindingsAtom,
+   primaryRelayTracingAllowedAtom,
++  primaryServerKeybindingsAtom,
+   serverEnvironment,
+ } from "./server";
+ import { environmentSession } from "./session";
+@@ -132,6 +137,40 @@ describe("createShortcutKeybindingsAtom", () => {
+   });
+ });
+ 
++it("takes shortcuts from this computer's service over an environment listed before it", () => {
++  const catalog = (ids: ReadonlyArray<EnvironmentId>) =>
++    ({
++      entries: new Map(ids.map((id) => [id, { target: { _tag: "BearerConnectionTarget" } }])),
++    }) as never;
++  const connected = (id: EnvironmentId) =>
++    [
++      environmentCatalog.stateAtom(id),
++      AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
++    ] as never;
++  const command = (hostEnvironmentId: string | null) => {
++    const registry = AtomRegistry.make({
++      initialValues: [
++        [environmentCatalog.catalogValueAtom, catalog([A, B])],
++        [hostEnvironmentIdAtom, hostEnvironmentId],
++        connected(A),
++        connected(B),
++        [serverEnvironment.configValueAtom(A), config(STALE)],
++        [serverEnvironment.configValueAtom(B), config(SWAPPED)],
++      ],
++    });
++    registries.push(registry);
++    return resolveShortcutCommand(
++      { key: "n", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false },
++      registry.get(primaryServerKeybindingsAtom),
++      { platform: "MacIntel" },
++    );
++  };
++  expect(command(B)).toBe("chat.newLocal");
++  // No service of this computer's in the catalog: the first connected one, as before.
++  expect(command(null)).toBe("chat.newWithoutProject");
++  expect(command("not-in-the-catalog")).toBe("chat.newWithoutProject");
++});
++
+ it("clears relay tracing permission when the primary session ends", () => {
+   const allowed = config([], true);
+   const sessionConfig = Atom.make<ServerConfig | null>(allowed);
+diff --git a/apps/web/src/state/server.ts b/apps/web/src/state/server.ts
+index 1a8c530d..be20c38f 100644
+--- a/apps/web/src/state/server.ts
++++ b/apps/web/src/state/server.ts
+@@ -166,9 +166,16 @@ const environmentConnectionsAtom = Atom.make((get) => {
+   return environments;
+ });
+ 
++const localServerConfigAtom = Atom.make((get): ServerConfig | null => {
++  const environmentId = get(localEnvironmentIdAtom);
++  return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
++}).pipe(Atom.withLabel("web-local-server-config"));
++
++// This computer's environment, even when it's a background service the app connects to: which other
++// environment connected first must not decide the shortcuts.
+ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
+-  primaryEnvironmentIdAtom,
+-  primaryConfigAtom: primaryServerConfigAtom,
++  primaryEnvironmentIdAtom: localEnvironmentIdAtom,
++  primaryConfigAtom: localServerConfigAtom,
+   environmentsAtom: environmentConnectionsAtom,
+ }).pipe(Atom.withLabel("web-primary-server-keybindings"));
+ 

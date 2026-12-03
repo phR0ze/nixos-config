@@ -52,10 +52,10 @@ index eaa2f51d..0326447b 100644
              host.focus();
 diff --git a/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx b/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx
 new file mode 100644
-index 00000000..5988e7e1
+index 00000000..711840fe
 --- /dev/null
 +++ b/apps/web/src/components/ChatView.rightPanelSwitch.browser.test.tsx
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,209 @@
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -225,6 +225,45 @@ index 00000000..5988e7e1
 +  await userEvent.click(page.getByTestId("composer-editor"));
 +  await userEvent.keyboard("{Control>}{Tab}{/Control}");
 +  expect(isOpen()).toBe(true);
++});
++
++it("rightPanel.switch moves between the composer and a panel terminal", async () => {
++  await page.viewport(2200, 1100);
++  using _environment = installFakeEnvironment([parent, side, thread], { keybindings });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++  useRightPanelStore.getState().openTerminal(threadRef, "term-1");
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, {
++    // AppRoot brings its own router.
++    router: false,
++  });
++  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
++  const composer = page.getByTestId("composer-editor");
++  const press = () => userEvent.keyboard("{Control>}{Tab}{/Control}");
++  const inTerminal = () =>
++    document.activeElement?.closest('[data-terminal-owner="right-panel"]') != null &&
++    document.activeElement instanceof HTMLTextAreaElement;
++  await vi.waitFor(() =>
++    expect(document.querySelector('[data-terminal-owner="right-panel"] textarea')).not.toBeNull(),
++  );
++  await userEvent.click(composer);
++  for (let round = 0; round < 3; round++) {
++    await press();
++    await vi.waitFor(() => expect(inTerminal()).toBe(true));
++    await new Promise((resolve) => setTimeout(resolve, 300));
++    expect(inTerminal()).toBe(true);
++    await press();
++    await expect.element(composer).toHaveFocus();
++    await new Promise((resolve) => setTimeout(resolve, 300));
++    await expect.element(composer).toHaveFocus();
++  }
 +});
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index bca4f356..10bdc3c7 100644

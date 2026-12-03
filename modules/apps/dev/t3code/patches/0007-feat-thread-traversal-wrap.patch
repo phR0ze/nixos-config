@@ -1,0 +1,72 @@
+feat(sidebar): wrap around at the ends of the thread list
+
+`thread.previous` on the sidebar's first row goes to its last and `thread.next` on its last row goes
+to its first. Upstream stops at both ends. With only one row the key still does nothing.
+
+diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
+index 685d865..dd74d02 100644
+--- a/apps/web/src/components/Sidebar.logic.test.ts
++++ b/apps/web/src/components/Sidebar.logic.test.ts
+@@ -16,6 +16,7 @@ import {
+   hasUnseenCompletion,
+   orderItemsByPreferredIds,
+   pinOrderKeyBetween,
++  resolveAdjacentThreadId,
+   resolveSidebarSweepKeys,
+   resolveSidebarRowStatus,
+   resolveSidebarThreadStatus,
+@@ -66,6 +67,33 @@ import {
+ 
+ const localEnvironmentId = EnvironmentId.make("environment-local");
+ 
++describe("resolveAdjacentThreadId", () => {
++  it.each([
++    { current: "b", direction: "previous", expected: "a" },
++    { current: "b", direction: "next", expected: "c" },
++    { current: "a", direction: "previous", expected: "c" },
++    { current: "c", direction: "next", expected: "a" },
++    { current: null, direction: "previous", expected: "c" },
++    { current: null, direction: "next", expected: "a" },
++    { current: "unlisted", direction: "previous", expected: null },
++    { current: "unlisted", direction: "next", expected: null },
++  ] as const)("goes $direction from $current to $expected", ({ current, direction, expected }) => {
++    expect(
++      resolveAdjacentThreadId<string>({
++        threadIds: ["a", "b", "c"],
++        currentThreadId: current,
++        direction,
++      }),
++    ).toBe(expected);
++  });
++
++  it.each(["previous", "next"] as const)("stays put going %s from the only thread", (direction) => {
++    expect(
++      resolveAdjacentThreadId({ threadIds: ["a"], currentThreadId: "a", direction }),
++    ).toBeNull();
++  });
++});
++
+ describe("deleteSelectedThreadEntries", () => {
+   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
+   const success = AsyncResult.success(undefined);
+diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
+index 0771ea2..ed45579 100644
+--- a/apps/web/src/components/Sidebar.logic.ts
++++ b/apps/web/src/components/Sidebar.logic.ts
+@@ -909,11 +909,12 @@ export function resolveAdjacentThreadId<T>(input: {
+     return null;
+   }
+ 
+-  if (direction === "previous") {
+-    return currentIndex > 0 ? (threadIds[currentIndex - 1] ?? null) : null;
++  // Stepping past either end wraps around to the other, unless there's nowhere else to go.
++  if (threadIds.length === 1) {
++    return null;
+   }
+-
+-  return currentIndex < threadIds.length - 1 ? (threadIds[currentIndex + 1] ?? null) : null;
++  const step = direction === "previous" ? -1 : 1;
++  return threadIds[(currentIndex + step + threadIds.length) % threadIds.length] ?? null;
+ }
+ 
+ export type SidebarThreadStatus =

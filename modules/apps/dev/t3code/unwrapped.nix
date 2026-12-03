@@ -65,6 +65,8 @@ stdenv.mkDerivation (
     # Local: vopono VPN namespace addresses aren't advertised as LAN routes
     # Local: `thread.rename` keybinding command, renaming the open thread in a dialog from anywhere
     # (bound to F2 by default.nix's `keybindings`)
+    # Local: the app takes its shortcuts from this machine's server, not the first one connected
+    # Local: `thread.previous`/`thread.next` wrap around at the ends of the thread list
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-right-panel-switch.patch
@@ -72,6 +74,8 @@ stdenv.mkDerivation (
       ./patches/0004-feat-right-panel-half-width-wide-windows.patch
       ./patches/0005-fix-server-skip-vopono-interfaces.patch
       ./patches/0006-feat-thread-rename-shortcut.patch
+      ./patches/0007-feat-thread-traversal-wrap.patch
+      ./patches/0008-fix-keybindings-prefer-local-service.patch
     ];
 
     postPatch = ''
