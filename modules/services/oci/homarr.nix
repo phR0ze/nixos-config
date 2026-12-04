@@ -157,9 +157,12 @@ in
         extraOptions = [ "--ip=${cfg.ip}" ] ++ map (h: "--add-host=${h}:${gateway}") caddyHosts;
 
         # Configure app via overrides
+        # - ENABLE_DNS_CACHING: v2.7.0 made Homarr's own DNS cache the default for status pings and
+        #   integration checks, which can bypass /etc/hosts and so the `--add-host` pins above
         environment = {
           "PUID" = "${toString cfg.user.uid}";    # Change to non-root
           "PGID" = "${toString cfg.user.gid}";    # Change to non-root
+          "ENABLE_DNS_CACHING" = "false";         # Use native DNS so `caddyHosts` pins apply
         } // lib.optionalAttrs (cfg.sopsFile == null) { "SECRET_ENCRYPTION_KEY" = cfg.encKey; };
         environmentFiles = lib.optionals (cfg.sopsFile != null) [ config.secret.templates."homarr-${cfg.name}".path ];
       };
