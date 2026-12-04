@@ -91,8 +91,11 @@ def speak(text):
                     lexicon=str(MODEL / "lexicon-gb-en.txt"), length_scale=scale()),
                 num_threads=6),
             max_num_sentences=1))
+        # Stereo, not Kokoro's mono: PipeWire plays mono on a surround output's center channel only,
+        # which is silent when the speakers are on the front jack
         player = subprocess.Popen(
             ["mpv", "--no-config", "--no-video", "--really-quiet", "--no-terminal",
+             "--audio-channels=stereo",
              *os.environ.get("JARVIS_MPV_ARGS", "").split(),
              "--demuxer=rawaudio", f"--demuxer-rawaudio-rate={tts.sample_rate}",
              "--demuxer-rawaudio-channels=1", "--demuxer-rawaudio-format=s16le", "-"],
