@@ -14,6 +14,12 @@ Be less verbose than your default:
 ## Preferred Tooling
 * Use `rg` rather than `grep`
 
+## Markdown tables in files
+* Before writing or editing any file that contains a markdown table, invoke the `markdown` skill
+  and format every table in that file per its Tables rules (pipes aligned with padding, dashed
+  header separator, no trailing whitespace)
+* Write the table directly into the file - skip the skill's fenced-code-block wrapper there
+
 ## Development environment
 
 Use `nix develop` to enter the dev shell defined in `flake.nix` of the local project if it exists
