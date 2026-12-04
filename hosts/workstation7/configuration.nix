@@ -55,6 +55,7 @@
       quickemu
       zed-editor
       neovide
+      thunderbird
     ];
   };
 }
