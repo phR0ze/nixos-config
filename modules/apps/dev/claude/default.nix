@@ -18,9 +18,10 @@
 # `jarvis.enable` installs `jarvis` (jarvis/jarvis.nix) and adds a `Stop` hook to settings.json
 # that runs `jarvis hook` to speak each finished reply of an interactive session, in a terminal or
 # an app; scripted runs such as `claude -p` stay quiet.
-# `jarvis on|off|stop|speed|say` control it from any terminal. The Kokoro voice model
-# (jarvis/kokoro.nix) is a hash-pinned package, so enabling it is all a new machine needs; the
-# build downloads ~335 MB once.
+# `jarvis on|off|toggle|stop|speed|say` control it from any terminal, and on XFCE
+# `jarvis.toggleKey` (Super+S) runs `jarvis toggle` to mute or unmute it. The Kokoro voice
+# model (jarvis/kokoro.nix) is a hash-pinned package, so enabling it is all a new machine needs;
+# the build downloads ~335 MB once.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
@@ -84,6 +85,11 @@ in
 
       # See the header's Jarvis section
       jarvis.enable = lib.mkEnableOption "Jarvis, which reads replies aloud";
+      jarvis.toggleKey = lib.mkOption {
+        description = "XFCE shortcut that mutes or unmutes Jarvis, in GTK accelerator syntax";
+        type = str;
+        default = "<Super>s";
+      };
     };
   };
 
@@ -117,6 +123,7 @@ in
 
     (lib.mkIf (cfg.jarvis.enable) {
       environment.systemPackages = [ jarvis ];
+      system.desktop.xfce.shortcuts.commands.${cfg.jarvis.toggleKey} = "jarvis toggle";
     })
 
     (lib.mkIf (cfg.oauthToken.enable) {

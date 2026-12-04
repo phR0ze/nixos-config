@@ -2,6 +2,15 @@
 
 This system is running NixOS
 
+## Responses
+Be less verbose than your default:
+* Lead with the answer or outcome, then only the detail needed to act on it
+* No preamble, no restating the request, no closing recap of what was just said
+* Short bullets over paragraphs; no headers in replies that fit on one screen
+* Give one recommendation with a brief why, not a survey of options you won't pursue
+* Summarize verification in a line; call out only failures, risks and decisions the user must make
+* Go into depth only when asked, or when leaving it out would hide a real risk or trade-off
+
 ## Preferred Tooling
 * Use `rg` rather than `grep`
 

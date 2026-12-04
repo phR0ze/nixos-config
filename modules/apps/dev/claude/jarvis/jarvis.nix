@@ -1,6 +1,7 @@
 # Jarvis: speaks Claude Code replies with a local Kokoro voice - local, not nixpkgs or upstream
 #
-# Packages jarvis.py with its Python environment, PipeWire's `pw-cat` and the Kokoro model
+# Packages jarvis.py with its Python environment, PipeWire's `pw-cat`, libnotify's `notify-send`
+# (for `jarvis toggle`) and the Kokoro model
 # (kokoro.nix), whose store path replaces `@kokoro@` in the script.
 #
 # ### Test it outside Claude
@@ -12,6 +13,7 @@
 {
   callPackage,
   lib,
+  libnotify,
   makeWrapper,
   pipewire,
   python3,
@@ -35,5 +37,5 @@ runCommand "jarvis" {
   substituteInPlace $out/share/jarvis/jarvis.py --replace-fail @kokoro@ ${kokoro}
   makeWrapper ${python.interpreter} $out/bin/jarvis \
     --add-flags "-I $out/share/jarvis/jarvis.py" \
-    --prefix PATH : ${lib.makeBinPath [ pipewire ]}
+    --prefix PATH : ${lib.makeBinPath [ libnotify pipewire ]}
 ''

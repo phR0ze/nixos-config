@@ -9,6 +9,13 @@ let
   xfce = config.system.desktop.xfce;
   cfg = xfce.shortcuts;
 
+  # Shortcuts other modules add through `commands`, one per line at the block's indent. Spliced into
+  # an indented line: one at column 0 would stop Nix stripping the XML's indentation, putting
+  # whitespace before its `<?xml` declaration.
+  extraCommands = lib.concatStringsSep "\n            " (lib.mapAttrsToList (key: cmd:
+    ''<property name="${lib.escapeXML key}" type="string" value="${lib.escapeXML cmd}"/>''
+  ) cfg.commands);
+
   xmlfile = lib.mkIf (xfce.enable)
     (pkgs.writeText "shortcuts.xml" ''
       <?xml version="1.0" encoding="UTF-8"?>
@@ -79,6 +86,7 @@ let
             <property name="&lt;Super&gt;Right" type="string" value="wmctl place halfw top-right"/>
             <property name="${cfg.dropDownTerminalKey}" type="string" value="xfce4-terminal --hide-menubar --drop-down"/>
             <property name="${cfg.appMenuKey}" type="string" value="xfce4-popup-applicationsmenu"/>
+            ${extraCommands}
           </property>
         </property>
         <property name="xfwm4" type="empty">
@@ -220,6 +228,15 @@ in
         type = types.str;
         default = "&lt;Super&gt;Tab";
         description = "Switch to the next workspace";
+      };
+      commands = lib.mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        example = { "<Super>s" = "jarvis toggle"; };
+        description = ''
+          Extra application shortcuts other modules add, as a key (unescaped, e.g. `<Super>s`) to
+          command map. Don't reuse a key already bound above: xfconf would keep only one of them.
+        '';
       };
       appMenuKey = lib.mkOption {
         type = types.str;

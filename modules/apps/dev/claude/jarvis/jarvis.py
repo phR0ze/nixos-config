@@ -17,7 +17,8 @@ USAGE = """usage: jarvis <command>
   hook         read Claude Code Stop hook JSON on stdin and speak the reply
   say TEXT     speak text
   stop         stop everything being spoken or queued
-  on | off     enable or disable speaking replies
+  on | off     enable or disable speaking replies, off also stops what is being spoken
+  toggle       switch between on and off and show a desktop notification
   speed [N]    show or set the length scale, 0.5-2.0, lower is faster
 
 $JARVIS_MODEL replaces the packaged Kokoro model directory, e.g. to try another version.
@@ -146,6 +147,30 @@ def stop():
         pidfile.unlink(missing_ok=True)
 
 
+def set_muted(muted):
+    CONF.mkdir(parents=True, exist_ok=True)
+    if muted:
+        (CONF / "off").touch()
+        stop()
+    else:
+        (CONF / "off").unlink(missing_ok=True)
+
+
+def toggle():
+    muted = not (CONF / "off").exists()
+    set_muted(muted)
+    # Feedback for a keyboard shortcut, which has no terminal; replaces the previous one
+    try:
+        subprocess.run(
+            ["notify-send", "--app-name=Jarvis", "--expire-time=1500",
+             "--hint=string:x-canonical-private-synchronous:jarvis",
+             f"--icon=audio-volume-{'muted' if muted else 'high'}",
+             "Jarvis muted" if muted else "Jarvis unmuted"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def main(argv):
     cmd = argv[0] if argv else "help"
     if cmd == "hook":
@@ -169,12 +194,9 @@ def main(argv):
     elif cmd == "stop":
         stop()
     elif cmd in ("on", "off"):
-        CONF.mkdir(parents=True, exist_ok=True)
-        if cmd == "off":
-            (CONF / "off").touch()
-            stop()
-        else:
-            (CONF / "off").unlink(missing_ok=True)
+        set_muted(cmd == "off")
+    elif cmd == "toggle":
+        toggle()
     elif cmd == "speed":
         if len(argv) > 1:
             value = float(argv[1])
