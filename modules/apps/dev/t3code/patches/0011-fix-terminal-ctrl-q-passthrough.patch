@@ -1,0 +1,98 @@
+fix(desktop): pass Ctrl+Q to a focused terminal instead of quitting
+
+Ctrl+Q is the hold-to-quit shortcut and the Quit menu item's accelerator, taken in the main process
+whatever has focus, so programs in the terminal (Vim, Emacs, ...) never see it. The preload now
+reports whether a terminal has focus, and while one does, Ctrl+Q skips both and reaches it.
+Elsewhere Ctrl+Q quits as before; Cmd+Q on macOS is unaffected.
+
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index d590591f..2593e548 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -16,6 +16,7 @@ export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
+ export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
+ export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
+ export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
++export const TERMINAL_FOCUS_CHANNEL = "desktop:terminal-focus";
+ export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
+ export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
+ export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index ab472baa..2cd637b7 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -33,6 +33,24 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
+ 
+ exposeClerkBridge({ passkeys: true });
+ 
++// Tell the main process whether a terminal has focus, so Ctrl+Q reaches the program running in it
++// instead of quitting the app. Same test as the web app's isTerminalFocused().
++let terminalFocused = false;
++const isInTerminal = (target: EventTarget | null) =>
++  target instanceof Element && target.closest("[data-terminal-owner]") !== null;
++const setTerminalFocused = (focused: boolean) => {
++  if (focused === terminalFocused) return;
++  terminalFocused = focused;
++  ipcRenderer.send(IpcChannels.TERMINAL_FOCUS_CHANNEL, focused);
++};
++window.addEventListener("focusin", (event) => setTerminalFocused(isInTerminal(event.target)), true);
++// relatedTarget is what takes focus next, null when nothing does (or the window loses it)
++window.addEventListener(
++  "focusout",
++  (event) => setTerminalFocused(isInTerminal(event.relatedTarget)),
++  true,
++);
++
+ // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
+ try {
+   const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index 0b635528..7c7033aa 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -33,6 +33,7 @@ import {
+   MENU_ACTION_CHANNEL,
+   QUIT_SHORTCUT_CHANNEL,
+   SNAP_SHOT_EVENT_CHANNEL,
++  TERMINAL_FOCUS_CHANNEL,
+   TRACKPAD_SCROLL_BEGIN_CHANNEL,
+   TRACKPAD_SCROLL_END_CHANNEL,
+   WINDOW_FULLSCREEN_STATE_CHANNEL,
+@@ -838,15 +839,32 @@ export const make = Effect.gen(function* () {
+         void runPromise(electronApp.quit);
+       },
+     });
++    // Whether a terminal has focus, reported by the preload: Ctrl+Q then belongs to the program
++    // running in it (Vim, Emacs, ...) rather than to the quit shortcut and the Quit menu item.
++    let terminalFocused = false;
++    window.webContents.ipc.on(TERMINAL_FOCUS_CHANNEL, (_event, focused: unknown) => {
++      terminalFocused = focused === true;
++    });
++    window.webContents.on("did-start-loading", () => {
++      terminalFocused = false;
++    });
+     window.webContents.on("before-input-event", (event, input) => {
+-      quitShortcutHandler(event, input);
++      const terminalCtrlQ =
++        terminalFocused &&
++        input.control &&
++        !input.meta &&
++        !input.alt &&
++        !input.shift &&
++        input.key.toLowerCase() === "q";
++      if (!terminalCtrlQ) quitShortcutHandler(event, input);
+       if (window.isDestroyed()) return;
+       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+       window.webContents.setIgnoreMenuShortcuts(
+-        (environment.platform === "darwin" ? input.meta : input.control) &&
+-          !input.alt &&
+-          !input.shift &&
+-          input.key.toLowerCase() === "w",
++        terminalCtrlQ ||
++          ((environment.platform === "darwin" ? input.meta : input.control) &&
++            !input.alt &&
++            !input.shift &&
++            input.key.toLowerCase() === "w"),
+       );
+       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+       if (input.type !== "keyDown" || !input.isAutoRepeat) return;

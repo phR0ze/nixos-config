@@ -45,7 +45,7 @@ stdenv.mkDerivation (finalAttrs: {
     # We set our own WezTerm tab title (emoji + cwd) via `tt` instead of letting
     # Claude manage it, so CLAUDE_CODE_DISABLE_TERMINAL_TITLE is forced on here.
     # Only when stdout is a terminal: `tt` writes an OSC escape to stdout, which corrupts
-    # the stream-json protocol when an SDK client (e.g. T3 Code) drives claude over a pipe.
+    # the stream-json protocol when an SDK client drives claude over a pipe.
     makeWrapper $out/lib/claude-code/claude $out/bin/claude \
       --set DISABLE_AUTOUPDATER 1 \
       --set DISABLE_INSTALLATION_CHECKS 1 \

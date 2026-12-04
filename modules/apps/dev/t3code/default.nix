@@ -87,6 +87,8 @@
 # terminal: opening another terminal, as a tab in the right panel or in the drawer, moves from it to
 # Ctrl+Shift+T, which still reopens the last closed panel tab outside terminals. Those two must be
 # told apart by `terminalFocus`, the reopen handler doesn't know `rightPanelFocus` and both would run.
+# Ctrl+Q (hold or press twice to quit) is hardcoded in the desktop app, not a rule here; patch 0011
+# passes it to a focused terminal's program, such as Vim, and it still quits from anywhere else.
 # Rebinding one of these keys in the app lasts until the next activation or login.
 # Dropping a rule from this option doesn't remove it from the file: the merge only adds and replaces,
 # so delete the old rule in the app or the file. The exception is `retiredCommands`, commands this

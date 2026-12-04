@@ -27,6 +27,7 @@
     apps.dev.opencode.enable = true;
     apps.dev.t3code.enable = true;
     apps.dev.claude.oauthToken.enable = false;
+    apps.dev.claude.jarvis.enable = true;
 
     apps.games.roblox.enable = true;
     apps.games.hedgewars.enable = true;

@@ -13,11 +13,20 @@
 #    ```
 # The secret is installed readable by the `wheel` group (the admin's name is a runtime only secret)
 # and exported as `CLAUDE_CODE_OAUTH_TOKEN` by a wrapper around the `claude` binary.
+#
+# ### Jarvis
+# `jarvis.enable` installs `jarvis` (jarvis/jarvis.nix) and adds a `Stop` hook to settings.json
+# that runs `jarvis hook` to speak each finished reply of an interactive session, in a terminal or
+# an app; scripted runs such as `claude -p` stay quiet.
+# `jarvis on|off|stop|speed|say` control it from any terminal. The Kokoro voice model
+# (jarvis/kokoro.nix) is a hash-pinned package, so enabling it is all a new machine needs; the
+# build downloads ~335 MB once.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
   cfg = config.apps.dev.claude;
   claude = pkgs.callPackage ./package.nix {};
+  jarvis = pkgs.callPackage ./jarvis/jarvis.nix {};
   tokenPath = config.secret.files.${cfg.oauthToken.key}.path;
 
   # Export the token from the runtime secret unless the caller already set one
@@ -32,6 +41,18 @@ let
         fi'
     '';
   };
+
+  # The checked-in settings plus whatever optional features add to them
+  settings = lib.recursiveUpdate (lib.importJSON ./include/settings.json)
+    (lib.optionalAttrs cfg.jarvis.enable {
+      hooks.Stop = [{
+        hooks = [{
+          type = "command";
+          command = "${lib.getExe jarvis} hook";
+          timeout = 10;
+        }];
+      }];
+    });
 in
 {
   options = {
@@ -60,6 +81,9 @@ in
           default = "claude/oauthToken";
         };
       };
+
+      # See the header's Jarvis section
+      jarvis.enable = lib.mkEnableOption "Jarvis, which reads replies aloud";
     };
   };
 
@@ -84,11 +108,16 @@ in
       };
 
       files.user.".claude/CLAUDE.md".copy = ./include/CLAUDE.md;
-      files.user.".claude/settings.json".copy = ./include/settings.json;
+      files.user.".claude/settings.json".copy =
+        (pkgs.formats.json { }).generate "settings.json" settings;
       files.user.".claude/skills/docs".link = ./include/skills/docs;
       files.user.".claude/skills/markdown".link = ./include/skills/markdown;
       files.user.".claude/skills/define".link = ./include/skills/define;
     }
+
+    (lib.mkIf (cfg.jarvis.enable) {
+      environment.systemPackages = [ jarvis ];
+    })
 
     (lib.mkIf (cfg.oauthToken.enable) {
       assertions = [

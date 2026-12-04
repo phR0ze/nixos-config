@@ -71,6 +71,7 @@ stdenv.mkDerivation (
     # right panel's tabs (bound to Ctrl+Left/Right by default.nix's `keybindings`)
     # Local: `thread.jumpWorking.N` keybinding commands, opening the Nth Working thread (bound to
     # Ctrl+Shift+N by default.nix's `keybindings`)
+    # Local: Ctrl+Q reaches a focused terminal's program (e.g. Vim) instead of quitting the app
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-right-panel-switch.patch
@@ -82,6 +83,7 @@ stdenv.mkDerivation (
       ./patches/0008-fix-keybindings-prefer-local-service.patch
       ./patches/0009-feat-right-panel-tab-traversal.patch
       ./patches/0010-feat-thread-jump-working.patch
+      ./patches/0011-fix-terminal-ctrl-q-passthrough.patch
     ];
 
     postPatch = ''
