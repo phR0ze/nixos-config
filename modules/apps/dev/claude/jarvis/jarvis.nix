@@ -1,7 +1,7 @@
 # Jarvis: speaks Claude Code replies with a local Kokoro voice - local, not nixpkgs or upstream
 #
-# Packages jarvis.py with its Python environment, `mpv` and the Kokoro model (kokoro.nix),
-# whose store path replaces `@kokoro@` in the script.
+# Packages jarvis.py with its Python environment, PipeWire's `pw-cat` and the Kokoro model
+# (kokoro.nix), whose store path replaces `@kokoro@` in the script.
 #
 # ### Test it outside Claude
 # nix build '.#nixosConfigurations.<host>.config.files.user.".claude/settings.json".copy' builds it
@@ -13,7 +13,7 @@
   callPackage,
   lib,
   makeWrapper,
-  mpv,
+  pipewire,
   python3,
   runCommand,
 }:
@@ -35,5 +35,5 @@ runCommand "jarvis" {
   substituteInPlace $out/share/jarvis/jarvis.py --replace-fail @kokoro@ ${kokoro}
   makeWrapper ${python.interpreter} $out/bin/jarvis \
     --add-flags "-I $out/share/jarvis/jarvis.py" \
-    --prefix PATH : ${lib.makeBinPath [ mpv ]}
+    --prefix PATH : ${lib.makeBinPath [ pipewire ]}
 ''

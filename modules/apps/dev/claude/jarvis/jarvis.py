@@ -20,7 +20,8 @@ USAGE = """usage: jarvis <command>
   on | off     enable or disable speaking replies
   speed [N]    show or set the length scale, 0.5-2.0, lower is faster
 
-$JARVIS_MODEL replaces the packaged Kokoro model directory, e.g. to try another version."""
+$JARVIS_MODEL replaces the packaged Kokoro model directory, e.g. to try another version.
+$JARVIS_WAV=FILE writes the speech to a WAV file instead of playing it."""
 
 
 def scale():
@@ -91,26 +92,38 @@ def speak(text):
                     lexicon=str(MODEL / "lexicon-gb-en.txt"), length_scale=scale()),
                 num_threads=6),
             max_num_sentences=1))
-        # Stereo, not Kokoro's mono: PipeWire plays mono on a surround output's center channel only,
-        # which is silent when the speakers are on the front jack
-        player = subprocess.Popen(
-            ["mpv", "--no-config", "--no-video", "--really-quiet", "--no-terminal",
-             "--audio-channels=stereo",
-             *os.environ.get("JARVIS_MPV_ARGS", "").split(),
-             "--demuxer=rawaudio", f"--demuxer-rawaudio-rate={tts.sample_rate}",
-             "--demuxer-rawaudio-channels=1", "--demuxer-rawaudio-format=s16le", "-"],
-            stdin=subprocess.PIPE)
+        wav = None
+        if os.environ.get("JARVIS_WAV"):  # debugging: write the speech to a file, don't play it
+            import wave
+            wav = wave.open(os.environ["JARVIS_WAV"], "wb")
+            wav.setnchannels(2)
+            wav.setsampwidth(2)
+            wav.setframerate(tts.sample_rate)
+        else:
+            # PipeWire's own player: mpv appends ~100 ms of loud noise to raw audio from a pipe
+            player = subprocess.Popen(
+                ["pw-cat", "--playback", "--raw", f"--rate={tts.sample_rate}", "--channels=2",
+                 "--format=s16", "-"],
+                stdin=subprocess.PIPE)
 
         def chunk(samples, _progress):
-            pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
+            # Stereo, not Kokoro's mono: PipeWire plays mono on a surround output's center
+            # channel only, which is silent when the speakers are on the front jack
+            pcm = np.repeat((np.clip(samples, -1, 1) * 32767).astype("<i2"), 2).tobytes()
+            if wav:
+                wav.writeframes(pcm)
+                return 1
             try:
-                player.stdin.write(pcm.tobytes())
+                player.stdin.write(pcm)
                 player.stdin.flush()
             except BrokenPipeError:
                 return 0
             return 1
 
         tts.generate(text, sid=DEFAULT_SID, speed=1.0, callback=chunk)
+        if wav:
+            wav.close()
+            return
         try:
             player.stdin.close()
         except BrokenPipeError:
