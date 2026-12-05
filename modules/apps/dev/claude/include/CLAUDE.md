@@ -14,6 +14,17 @@ Be less verbose than your default:
 ## Preferred Tooling
 * Use `rg` rather than `grep`
 
+## Cryptography
+Follow the NSA's Dec 2026 PQC advisory (CNSA 2.0); treat 256-bit elliptic curves as suspect:
+* Key exchange: PQ hybrid only (`X25519MLKEM768`, `mlkem768x25519-sha256`), at the highest ML-KEM
+  level both ends support; never classical-only ECDH/DH
+* Signatures/keys: ML-DSA hybrids (`ssh-mldsa44-ed25519`); classical fallback RSA-3072+ or P-384,
+  never P-256, Ed25519 or EdDSA alone
+* age/sops: PQ recipients only (`age-keygen -pq`, `age1pq1...`); WireGuard: add a preshared key
+* Symmetric: 256-bit keys (AES-256-GCM or ChaCha20-Poly1305); avoid AES-128
+* Keep algorithm choices in config, not hardcoded; if a tool has no PQ option, say so rather than
+  silently using classical crypto
+
 ## Markdown tables in files
 * Before writing or editing any file that contains a markdown table, invoke the `markdown` skill
   and format every table in that file per its Tables rules (pipes aligned with padding, dashed
