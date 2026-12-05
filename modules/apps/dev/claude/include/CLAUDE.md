@@ -31,6 +31,16 @@ Follow the NSA's Dec 2026 PQC advisory (CNSA 2.0); treat 256-bit elliptic curves
   header separator, no trailing whitespace)
 * Write the table directly into the file - skip the skill's fenced-code-block wrapper there
 
+## PII and sensitive data
+Never write PII or sensitive data into code, comments, config, docs, tests or commit messages unless
+the user explicitly asks for that specific value to be included:
+* PII: names, emails, phone numbers, addresses, usernames/handles, account IDs, locations
+* Sensitive: passwords, tokens, keys, real public IPs/MACs, private domains, serials, device UUIDs
+* Use placeholders (`user@example.com`, `192.168.x.x`, `example.com`); real values belong in an
+  encrypted secret store (e.g. sops), not in plaintext files
+* Being given a value to complete a task is not permission to persist it in files
+* If existing content or a request would spread such data, flag it instead of copying it along
+
 ## Development environment
 
 Use `nix develop` to enter the dev shell defined in `flake.nix` of the local project if it exists
@@ -38,7 +48,6 @@ before running any `cargo`/`rustc`/`rustfmt`/`clippy`/`rust-analyzer` commands.
 
 ## Git commits
 * NEVER commit automatically. Always wait for explicit user approval before running `git commit`.
-* NEVER include in comments or code user private or secret or PII data
 * NEVER include Co-Authored-By attribution to Claude or Claude models
 
 ### Commit messages
