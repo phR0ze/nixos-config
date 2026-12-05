@@ -16,10 +16,10 @@
 #---------------------------------------------------------------------------------------------------
 let
   version = "0.4.0";
-  rev = "e1d2d1fa6a16ef2c624a12defbc42bb6c3d91ede"; # 2026.12.04
+  rev = "13f2c84c8e54f18649dd29a4279c9c7d3ec16d8d"; # 2026.12.04
   src = builtins.fetchTarball {
     url = "https://github.com/phR0ze/oversight/archive/${rev}.tar.gz";
-    sha256 = "sha256-AIx3O50X5vSFj655X56i7U15VJg+XOek072MBxdC5KQ=";
+    sha256 = "sha256-HCCeQhT+DqekORtdyHqr0SaYC2fYlm3xjcw8jnMm37E=";
   };
 in
 {

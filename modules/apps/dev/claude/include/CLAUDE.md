@@ -16,10 +16,10 @@ Be less verbose than your default:
 
 ## Cryptography
 Follow the NSA's Dec 2026 PQC advisory (CNSA 2.0); treat 256-bit elliptic curves as suspect:
-* Key exchange: PQ hybrid only (`X25519MLKEM768`, `mlkem768x25519-sha256`), at the highest ML-KEM
-  level both ends support; never classical-only ECDH/DH
-* Signatures/keys: ML-DSA hybrids (`ssh-mldsa44-ed25519`); classical fallback RSA-3072+ or P-384,
-  never P-256, Ed25519 or EdDSA alone
+* Key exchange: ML-KEM-1024 where both ends support it, otherwise a PQ hybrid (`X25519MLKEM768`,
+  `mlkem768x25519-sha256`); never classical-only ECDH/DH
+* Signatures/keys: ML-DSA-87 where supported, otherwise ML-DSA hybrids (`ssh-mldsa44-ed25519`);
+  classical fallback RSA-3072+ or P-384, never P-256, Ed25519 or EdDSA alone
 * age/sops: PQ recipients only (`age-keygen -pq`, `age1pq1...`); WireGuard: add a preshared key
 * Symmetric: 256-bit keys (AES-256-GCM or ChaCha20-Poly1305); avoid AES-128
 * Keep algorithm choices in config, not hardcoded; if a tool has no PQ option, say so rather than
