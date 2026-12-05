@@ -1,7 +1,6 @@
 { ... }:
 {
   imports = [
-    ./bitwarden
     ./devilspie2
     ./flatpak
     ./ghostty
@@ -10,7 +9,6 @@
     ./neovide
     ./neovim
     ./omacalc
-    ./veracrypt
     ./wezterm
     ./wmctl
     ./zellij

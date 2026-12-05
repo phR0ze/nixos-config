@@ -62,9 +62,15 @@ then `host.name` and `host.git.comment` are always set by `flake.nix` itself. Re
 
 Always merge with `lib.recursiveUpdate` - a top-level `//` silently clobbers nested attrsets.
 
-A flake input only one host needs is declared unconditionally in `flake.nix` and referenced via
-`inputs` in that host's own `configuration.nix` (see `hosts/macbook` / `nixos-hardware`); `mkHost`
-stays identical for every host.
+## External Projects: Pinned Fetch, Not Flake Inputs
+
+Never add a top-level `flake.nix` input. Pin outside projects in the module's own `package.nix`
+(version, rev, hash and build in one file, no separate pin file).
+
+- If the module needs the source at evaluation time (e.g. to import upstream's NixOS module), fetch
+  with `builtins.fetchTarball` and make `package.nix` an attrset with `src` and a callPackage
+  `__functor` (see `modules/apps/security/oversight`). Otherwise use `fetchFromGitHub` (see
+  `modules/services/native/firefight`).
 
 ## Modules
 

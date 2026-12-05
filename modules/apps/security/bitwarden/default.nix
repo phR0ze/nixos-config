@@ -4,12 +4,12 @@
 # --------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
-  cfg = config.apps.system.bitwarden;
+  cfg = config.apps.security.bitwarden;
 
 in
 {
   options = {
-    apps.system.bitwarden = {
+    apps.security.bitwarden = {
       enable = lib.mkEnableOption "Install and configure the Bitwarden desktop client";
     };
   };

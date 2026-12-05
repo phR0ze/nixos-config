@@ -2,10 +2,10 @@
 #
 # ### Purpose
 # - Exposes Hermes Agent configuration options to the flake
-# - Installs the `hermes` CLI (`hermes`, `hermes-agent`, `hermes-acp`) from Nous Research's own
-#   flake (the `hermes-agent` input, overlaid in modules/nixpkgs.nix). `hermes` opens the TUI (the
-#   Ink interface bundled in the same package) rather than the classic REPL; `hermes --cli` still
-#   gets the REPL
+# - Installs the `hermes` CLI (`hermes`, `hermes-agent`, `hermes-acp`), built by Nous Research's own
+#   Nix from the source pinned in package.nix (overlaid in modules/nixpkgs.nix). `hermes`
+#   opens the TUI (the Ink interface bundled in the same package) rather than the classic REPL;
+#   `hermes --cli` still gets the REPL
 # - The Hermes Desktop app isn't installed: T3 Code covers that role
 #
 # ### Why not upstream's modules
@@ -16,7 +16,7 @@
 #
 # ### Updates and telemetry
 # - The Nix build stamps itself `updateMechanism = "external"`, so Hermes never updates itself;
-#   bump the `hermes-agent` flake input instead
+#   bump package.nix instead
 # - Shared usage metrics are off by default (see the settings below); API calls otherwise only go
 #   to the configured LLM provider
 #
@@ -32,14 +32,13 @@
 #   Tokyo Night Storm, matching T3 Code's theme
 #
 # ### Bumping
-# Point `hermes-agent.url` in flake.nix at a new release tag's commit and run `nix flake lock`.
-# Upstream treats Nix as a best-effort platform, so prefer tagged releases over `main` or canaries.
+# See package.nix.
 #---------------------------------------------------------------------------------------------------
-{ config, lib, pkgs, inputs, ... }: with lib.types;
+{ config, lib, pkgs, ... }: with lib.types;
 let
   cfg = config.apps.dev.hermes;
   settingsJson = pkgs.writeText "hermes-settings.json" (builtins.toJSON cfg.settings);
-  mergeConfig = import "${inputs.hermes-agent}/nix/configMergeScript.nix" { inherit pkgs; };
+  mergeConfig = import "${(import ./package.nix).src}/nix/configMergeScript.nix" { inherit pkgs; };
 in
 {
   options = {

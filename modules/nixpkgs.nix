@@ -25,10 +25,9 @@
       rustdesk-flutter = final.callPackage ../modules/apps/network/rustdesk/package.nix {
         rustdesk-flutter = prev.rustdesk-flutter;
       };
-      tinymediamanager = final.callPackage ../packages/tinymediamanager {};
-
-      # Hermes Agent from its own flake (see modules/apps/dev/hermes): the `hermes` CLI and TUI
-      hermes-agent = inputs.hermes-agent.packages.${prev.stdenv.hostPlatform.system}.default;
+      tinymediamanager = final.callPackage ../modules/apps/media/tinymediamanager/package.nix {};
+      hermes-agent = final.callPackage ../modules/apps/dev/hermes/package.nix {};
+      oversight = final.callPackage ../modules/apps/security/oversight/package.nix {};
     } // (let
       pkgsUnstable = import inputs.nixpkgs-unstable {
         system = prev.stdenv.hostPlatform.system;
@@ -37,15 +36,9 @@
         config.nvidia.acceptLicense = true;
       };
       in {
-        # firefight needs Flutter 3.47+ (newer than stable), so its whole package set is built
-        # from unstable - the same nixpkgs firefight's own flake pins.
         firefight = pkgsUnstable.callPackage ../modules/services/native/firefight/package.nix {};
-
-        # t3code: built from the module's vendored copy of nixpkgs' package, bumped ahead of
-        # nixpkgs to the latest upstream release, with unstable's toolchain (see its package.nix).
         t3code = pkgsUnstable.callPackage ../modules/apps/dev/t3code/package.nix {};
 
-        # Override packages with other versions:
         # caddy/postgresql_17: security fixes (Caddy 2.11.8 path bypasses, PostgreSQL 17.12) ahead of nixpkgs
         # crowdsec: 1.8.2 host LAPI, so the Pangolin stack's agent container (which must not be newer) can move to it
         caddy = pkgsUnstable.caddy;

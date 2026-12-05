@@ -6,6 +6,7 @@
     ./media
     ./network
     ./office
+    ./security
     ./system
   ];
 }

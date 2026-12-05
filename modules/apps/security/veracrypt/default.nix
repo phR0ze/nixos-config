@@ -4,12 +4,12 @@
 # --------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
-  cfg = config.apps.system.veracrypt;
+  cfg = config.apps.security.veracrypt;
 
 in
 {
   options = {
-    apps.system.veracrypt = {
+    apps.security.veracrypt = {
       enable = lib.mkEnableOption "Install and configure Veracyrpt";
     };
   };

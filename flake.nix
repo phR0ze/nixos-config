@@ -19,13 +19,6 @@
     nixos-hardware.url = "github:nixos/nixos-hardware/274a526859231d19c0de183ffb3b97857461b6c8";
     nixos-hardware.inputs.nixpkgs.follows = "nixpkgs";
 
-    # Hermes Agent v0.23.5 from 2026.11.28, see modules/apps/dev/hermes. Built against our nixpkgs
-    # rather than its own pin; its other inputs already follow its nixpkgs. home-manager is only
-    # used by its own flake checks, so it's nulled out rather than locked and fetched.
-    hermes-agent.url = "github:NousResearch/hermes-agent/a428f5344f777ccafe389c79d5b09384abef1437";
-    hermes-agent.inputs.nixpkgs.follows = "nixpkgs";
-    hermes-agent.inputs.home-manager.follows = "";
-
     nix-weave.url = "github:phR0ze/nix-weave";
     nix-weave.inputs.nixpkgs.follows = "nixpkgs";
   };

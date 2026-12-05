@@ -21,7 +21,7 @@
     };
     services.oci.pangolin = {
       enable = true;
-      pangolinTag = "ee-1.27.1";
+      pangolinTag = "ee-1.27.2";
       gerbilTag = "1.6.0";
       traefikTag = "v3.8.0";
       crowdsecTag = "v1.8.2";  # agent only, must not be newer than the host LAPI
