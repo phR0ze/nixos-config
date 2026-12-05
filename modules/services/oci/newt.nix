@@ -61,10 +61,14 @@
 #
 # ### Blueprints (declarative resources)
 # An instance's `pangolin.resources` are rendered into a Pangolin blueprint that Newt sends to its
-# server (`BLUEPRINT_FILE`) each time it connects. Pangolin then creates or updates each resource,
-# keyed by its attr name (the resource's stable niceId), on this site. Dashboard edits are
-# overwritten on the next connect. They live in `args.enc.yaml` with the rest of that server's
-# settings:
+# server (`BLUEPRINT_FILE`). Pangolin then creates or updates each resource, keyed by its attr name
+# (the resource's stable niceId), on this site. Newt resends on every fresh connect, and Pangolin
+# logs each one as a new entry under Management > Blueprints, so a pre-start gate sets
+# BLUEPRINT_FILE only on the first start after the blueprint's content changes (its hash is kept in
+# `/var/lib/newt/newt-<instance>-blueprint.sha256`). So dashboard edits now last until the
+# blueprint next changes. To resend unchanged, e.g. after creating a missing role:
+# `sudo rm /var/lib/newt/newt-<instance>-blueprint.sha256; sudo systemctl restart podman-newt-<instance>`.
+# Resources live in `args.enc.yaml` with the rest of that server's settings:
 # ```yaml
 #           b:
 #             pangolin:
@@ -314,7 +318,24 @@ let
     extraPorts = lib.unique (lib.filter (p: p != 443) (lib.mapAttrsToList (_: res: res.port) privateRes));
     rolesOf = res: if res.roles == null then inst.pangolin.defaultRoles else res.roles;
     pangolinName = res: "${res.subdomain}.${inst.pangolin.domain}";
-    blueprint = (pkgs.formats.yaml { }).generate "${cont}-blueprint.yaml" {
+    blueprint = (pkgs.formats.yaml { }).generate "${cont}-blueprint.yaml" blueprintData;
+    # Content identity, computed at eval time (no IFD) - see "Blueprints" above
+    blueprintHash = builtins.hashString "sha256" (builtins.toJSON blueprintData);
+    stamp = "/var/lib/${cfg.user.name}/${cont}-blueprint.sha256";
+    blueprintEnv = "/var/lib/${cfg.user.name}/${cont}-blueprint.env";
+    # Runs as root before `podman run` reads `blueprintEnv`. Pure bash, no PATH needed.
+    blueprintGate = pkgs.writeShellScript "${cont}-blueprint-gate" ''
+      set -eu
+      if [ -f ${stamp} ] && [ "$(< ${stamp})" = "${blueprintHash}" ]; then
+        echo "Blueprint unchanged since last sent, not resending"
+        : > ${blueprintEnv}
+      else
+        echo "Blueprint changed, sending it on this connect"
+        echo "BLUEPRINT_FILE=/etc/newt/blueprint.yaml" > ${blueprintEnv}
+        echo "${blueprintHash}" > ${stamp}
+      fi
+    '';
+    blueprintData = {
       # `site`/`sites` omitted: Pangolin assigns everything to the site applying the blueprint
       "public-resources" = lib.mapAttrs (_: res: {
         inherit (res) name enabled;
@@ -414,14 +435,14 @@ let
         HEALTH_FILE = "/tmp/newt-healthy";
       } // lib.optionalAttrs cfg.allowClients {
         DNS = gateway;   # In-tunnel DNS via aardvark-dns - the only resolver egress allows
-      } // lib.optionalAttrs (inst.pangolin.resources != { }) {
-        BLUEPRINT_FILE = "/etc/newt/blueprint.yaml";
       };
-      environmentFiles = [ config.secret.templates."${cont}".path ];
+      # BLUEPRINT_FILE comes from `blueprintEnv`, set only when the blueprint changed
+      environmentFiles = [ config.secret.templates."${cont}".path ]
+        ++ lib.optionals (inst.pangolin.resources != { }) [ blueprintEnv ];
       volumes = [
         "/etc/localtime:/etc/localtime:ro"
       ] ++ lib.optionals (inst.pangolin.resources != { }) [
-        # A changed blueprint is a new store path, so the unit changes and Newt restarts and resends
+        # A changed blueprint is a new store path, so the unit changes and Newt restarts to send it
         "${blueprint}:/etc/newt/blueprint.yaml:ro"
       ];
       extraOptions = [
@@ -477,7 +498,12 @@ let
     systemd.services."podman-network-${cont}" = f.createContNetwork { name = cont; subnet = inst.subnet; };
     # Instances share one user, so only /var/lib/<user> exists, not /var/lib/<container> (CHDIR)
     systemd.services."podman-${cont}" = lib.recursiveUpdate (f.extendContService { name = cont; }) {
-      serviceConfig.WorkingDirectory = "/var/lib/${cfg.user.name}";
+      serviceConfig = {
+        WorkingDirectory = "/var/lib/${cfg.user.name}";
+      } // lib.optionalAttrs (inst.pangolin.resources != { }) {
+        # Merged with oci-containers' own pre-start; see "Blueprints" above
+        ExecStartPre = [ "${blueprintGate}" ];
+      };
     };
   };
 
