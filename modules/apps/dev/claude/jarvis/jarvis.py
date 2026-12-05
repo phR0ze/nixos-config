@@ -14,7 +14,7 @@ DEFAULT_SID = 24      # bm_daniel
 # an app, which names its own entrypoint, are.
 SCRIPTED = ("sdk-", "mcp", "claude-code-github-action")
 USAGE = """usage: jarvis <command>
-  hook         read Claude Code Stop hook JSON on stdin and speak the reply
+  hook [TEXT]  read Claude Code Stop hook JSON on stdin and speak the reply, after TEXT if given
   say TEXT     speak text
   stop         stop everything being spoken or queued
   on | off     enable or disable speaking replies, off also stops what is being spoken
@@ -179,6 +179,9 @@ def main(argv):
         if entrypoint.startswith(SCRIPTED) or (CONF / "off").exists():
             return
         text = speakable(data.get("last_assistant_message") or "")
+        announcement = speakable(" ".join(argv[1:]))
+        if text and announcement:
+            text = f"{announcement}\n{text}"
         if text:
             # Detach: Claude terminates hook processes when its session exits
             child = subprocess.Popen(

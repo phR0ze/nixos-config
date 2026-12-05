@@ -17,11 +17,12 @@
 # ### Jarvis
 # `jarvis.enable` installs `jarvis` (jarvis/jarvis.nix) and adds a `Stop` hook to settings.json
 # that runs `jarvis hook` to speak each finished reply of an interactive session, in a terminal or
-# an app; scripted runs such as `claude -p` stay quiet.
+# an app; scripted runs such as `claude -p` stay quiet. Each reply is preceded by
+# `jarvis.announcement`, so a reply finishing in the background is flagged before it is read.
 # `jarvis on|off|toggle|stop|speed|say` control it from any terminal, and on XFCE
-# `jarvis.toggleKey` (Super+S) runs `jarvis toggle` to mute or unmute it. The Kokoro voice
-# model (jarvis/kokoro.nix) is a hash-pinned package, so enabling it is all a new machine needs;
-# the build downloads ~335 MB once.
+# `jarvis.stopKey` (Super+S) runs `jarvis stop` to silence the current reply without muting.
+# The Kokoro voice model (jarvis/kokoro.nix) is a hash-pinned package, so enabling it is all a new
+# machine needs; the build downloads ~335 MB once.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
@@ -49,7 +50,7 @@ let
       hooks.Stop = [{
         hooks = [{
           type = "command";
-          command = "${lib.getExe jarvis} hook";
+          command = "${lib.getExe jarvis} hook ${lib.escapeShellArg cfg.jarvis.announcement}";
           timeout = 10;
         }];
       }];
@@ -85,10 +86,15 @@ in
 
       # See the header's Jarvis section
       jarvis.enable = lib.mkEnableOption "Jarvis, which reads replies aloud";
-      jarvis.toggleKey = lib.mkOption {
-        description = "XFCE shortcut that mutes or unmutes Jarvis, in GTK accelerator syntax";
+      jarvis.stopKey = lib.mkOption {
+        description = "XFCE shortcut that stops what Jarvis is speaking, in GTK accelerator syntax";
         type = str;
         default = "<Super>s";
+      };
+      jarvis.announcement = lib.mkOption {
+        description = "Spoken before each reply is read aloud; empty reads the reply alone";
+        type = str;
+        default = "Excuse me, sir. Pardon me sir, the task is complete and needs your attention";
       };
     };
   };
@@ -123,7 +129,7 @@ in
 
     (lib.mkIf (cfg.jarvis.enable) {
       environment.systemPackages = [ jarvis ];
-      system.desktop.xfce.shortcuts.commands.${cfg.jarvis.toggleKey} = "jarvis toggle";
+      system.desktop.xfce.shortcuts.commands.${cfg.jarvis.stopKey} = "jarvis stop";
     })
 
     (lib.mkIf (cfg.oauthToken.enable) {

@@ -232,7 +232,7 @@ in
       commands = lib.mkOption {
         type = types.attrsOf types.str;
         default = { };
-        example = { "<Super>s" = "jarvis toggle"; };
+        example = { "<Super>s" = "jarvis stop"; };
         description = ''
           Extra application shortcuts other modules add, as a key (unescaped, e.g. `<Super>s`) to
           command map. Don't reuse a key already bound above: xfconf would keep only one of them.
