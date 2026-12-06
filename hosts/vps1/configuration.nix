@@ -29,5 +29,6 @@
       crowdsecPluginVersion = "v1.8.2";
       webdavSubdomains = [ "nextcloud" "nextcloud-vpn" ]; # homelab's Nextcloud, see crowdsecAppsecExclusionsText
     };
+    apps.security.oversight.enable = true;
   };
 }
