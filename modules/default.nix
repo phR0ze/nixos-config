@@ -612,10 +612,6 @@ in
       apps.dev.claude.sopsFile = cfg.sopsFile;
     })
 
-    (lib.mkIf config.apps.security.oversight.enable {
-      apps.security.oversight.sopsFile = cfg.sopsFile;
-    })
-
     (lib.mkIf (with config.services.native.firefight; server.enable || client.enable || serverUi.enable) {
       services.native.firefight.sopsFile = cfg.sopsFile;
     })

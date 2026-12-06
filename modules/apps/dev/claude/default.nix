@@ -94,7 +94,7 @@ in
       jarvis.announcement = lib.mkOption {
         description = "Spoken before each reply is read aloud; empty reads the reply alone";
         type = str;
-        default = "Excuse me, sir. Pardon me sir, the task is complete and needs your attention";
+        default = "Excuse me, sir. Pardon me sir, the task is complete.";
       };
     };
   };
