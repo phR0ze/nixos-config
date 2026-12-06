@@ -20,7 +20,6 @@ host:
             mapNameFromMAC: ENC[AES256_GCM,data:MUbATKsrS4bfRf5mTh1B0S0=,iv:Kn0lcomseHsjIIspDhNEWAmD3tQzIyLdoFD7jyLPCKQ=,tag:1mOBhBiPrH0ILpsmws+vFw==,type:str]
         allowList:
             - ENC[AES256_GCM,data:X2A9xgE4sPIjoVvswdvh,iv:LuSM67UgrpZFmEOHmHqyYscZ3rfuauyATr1h5RlSRcw=,tag:UoCK2j2/bwhVasALw88kPQ==,type:str]
-            - ENC[AES256_GCM,data:sIwlS9+rzya8zZgwYQ==,iv:2bUpH4HIQ3MlPutBDVv7kuU82v6QutxRFdB7vxVn6OA=,tag:yc1eghnr6tisH51/BFhiwQ==,type:str]
     git:
         user: ENC[AES256_GCM,data:idgsY3kU,iv:d8QTR6w3Ti/pt5ezmWx/gAQLvRVxjA4xIHVPzuc5Yn8=,tag:xwsJzoVPctAR+Xxf53XIiA==,type:str]
         email: ENC[AES256_GCM,data:eV8676UCSkibPZ1rpfj0W6ZX13OdypkuXJwokQYw6vl5TO2nUOL34A==,iv:M0cuPqGIeMuBMHlHplDV232m2xW9jTecyjB2KyjmAy8=,tag:njt26Kna0ocKaiIx9xbsGg==,type:str]
@@ -43,7 +42,7 @@ sops:
             36bOY3LRplz7dNH0MyF/HI8761YziGSCX58Hn4lF0yEF01yOb7Mk3g==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1ugsz6x2fq8tqdd39gnchvzrcgv2sg79mknrutw2tsgu82z73kpxsqaxf3g
-    lastmodified: "2026-11-28T18:19:42Z"
-    mac: ENC[AES256_GCM,data:ME2HrzoGSXx0y99TW4H3w99mNWnli/sL/IW6DQH9y9SD+vaoxkg13GDYWmnsNvp3LG2ra63aHEmhv6uDHsOL3gK8Z/8RrKEXPk0fYiVp/UanSuNtxvoEkTkTXCcErTrwifn2tYg4511Kh3Kj9WW+jI69AJ0GVk/J6JMzM62zj3w=,iv:oYmKWoMME2giFOy2UKdWYKrOw/4FePKWg6jjccSEvDQ=,tag:2BunjXR6kIua4s79ZEJKgA==,type:str]
+    lastmodified: "2026-12-06T05:00:05Z"
+    mac: ENC[AES256_GCM,data:xg7MywGc9bxtUrE0E2bYW/GmrM2KJXXOGZEi1PVDX0h/Plt1XIqInB9mLhi8ypTlviUMpd5mA6FNOpp/E0P6vYXgqcZMe3dDzvXPTkj1H8nUWRXlZhKBuNlzb6fU4lV9xVdVN0+oSAaz81ElPmnkX/6XhzfyxE+4GvCd6SSo/yY=,iv:SINS3/Rgo7y/Sn6rxQ7yW2EPXnsWc8YMCA5KdhYkxOA=,tag:Apq4I79YtW0cU8844anoiA==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3
