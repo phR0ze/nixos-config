@@ -46,6 +46,12 @@ the user explicitly asks for that specific value to be included:
 Use `nix develop` to enter the dev shell defined in `flake.nix` of the local project if it exists
 before running any `cargo`/`rustc`/`rustfmt`/`clippy`/`rust-analyzer` commands.
 
+## Justfiles
+* Use `just <verb> <target> [mode]` commands, e.g. `just build android`, `just run server`
+* Bare `just` lists commands; unknown targets print usage and exit non-zero
+* Hide helper recipes with a `_` prefix
+* Copy build artifacts to a gitignored top-level `build/`
+
 ## Git commits
 * NEVER commit automatically. Always wait for explicit user approval before running `git commit`.
 * NEVER include Co-Authored-By attribution to Claude or Claude models
