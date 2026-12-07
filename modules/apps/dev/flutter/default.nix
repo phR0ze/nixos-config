@@ -19,8 +19,9 @@
 #        $src/packages/flutter_tools/lib/src/android/gradle_utils.dart
 #    and AGP's build tools/CMake defaults in its release notes
 # 2. Check the versions exist in the pinned nixpkgs' androidenv repo.json (see apps.dev.android)
-# 3. Update the lists below; a project needing more (e.g. an extra platform for a plugin) adds it in
-#    its own flake rather than here
+# 3. Update the lists below. A plugin pinning an older compileSdk (e.g. jni's 35) doesn't need that
+#    platform: the project's android/build.gradle.kts can compile plugins against the app's
+#    compileSdk with an `androidComponents.finalizeDsl` override
 # 4. A Gradle error naming a missing SDK component means one of these is out of date
 #
 # ### Project flakes
