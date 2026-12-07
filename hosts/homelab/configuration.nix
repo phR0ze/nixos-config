@@ -57,6 +57,7 @@
     };
     services.oci.oneup = {
       enable = true; port = 8082; user.uid = 2002; tag = "latest";
+      subdomains = [ "oneup" "oneup-vpn" ];
     };
     services.oci.ghost = {
       enable = true; port = 8083; user.uid = 2003; tag = "6.81.0"; dbTag = "8.0.46";

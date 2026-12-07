@@ -654,7 +654,10 @@ in
     # forward (Pangolin has its own block below).
     (lib.mkIf config.services.oci.ghost.enable { services.oci.ghost = ociForward "ghost"; })
     (lib.mkIf config.services.oci.homarr.enable { services.oci.homarr = ociForward "homarr"; })
-    (lib.mkIf config.services.oci.oneup.enable { services.oci.oneup = ociForward "oneup"; })
+    # OneUp has `subdomains` in place of the shared `subdomain`
+    (lib.mkIf config.services.oci.oneup.enable {
+      services.oci.oneup = removeAttrs (ociForward "oneup") [ "subdomain" ];
+    })
     (lib.mkIf config.services.oci.stirling-pdf.enable { services.oci.stirling-pdf = ociForward "stirling-pdf"; })
 
     (lib.mkIf config.services.oci.pangolin.enable (

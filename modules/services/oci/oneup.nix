@@ -47,17 +47,29 @@ let
   cfg = config.services.oci.oneup;
 in
 {
-  options.services.oci.oneup = (import ../../types/service.nix {
+  # `subdomains` (below) replaces the shared single `subdomain`
+  options.services.oci.oneup = (removeAttrs (import ../../types/service.nix {
     inherit lib;
     defaults = {
       name = "oneup";
       caddy = true;
-      subdomain = "oneup";
       capDropAll = true;
       noNewPrivileges = true;
       readOnlyRootfs = true;
     };
-  }) // {
+  }) [ "subdomain" ]) // {
+    subdomains = lib.mkOption {
+      description = ''
+        Subdomains OneUp is served at when `caddy` is enabled - every entry gets its own hostname
+        matcher on each served zone's wildcard block, all routed to the same backend. List more
+        than one to give it a distinct name for a Pangolin private resource (see "Private
+        resources" in modules/services/oci/newt.nix).
+      '';
+      type = types.listOf types.str;
+      default = [ "oneup" ];
+      example = [ "oneup" "oneup-vpn" ];
+    };
+
     backupDir = lib.mkOption {
       description = ''
         Parent directory to snapshot `/var/lib/<name>/data` into nightly, as `<backupDir>/<name>`,
@@ -84,8 +96,8 @@ in
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
       assertions = f.ociAsserts cfg ++ [
-        { assertion = cfg.caddy -> cfg.subdomain != null;
-          message = "services.oci.oneup: 'caddy' requires 'subdomain' to be set";
+        { assertion = cfg.caddy -> cfg.subdomains != [ ];
+          message = "services.oci.oneup: 'caddy' requires at least one 'subdomains' entry";
         }
       ];
 
@@ -177,7 +189,8 @@ in
     #   for years and can't revalidate, so updates never showed up on other machines
     (lib.mkIf cfg.caddy {
       services.native.caddy.enable = lib.mkDefault true;
-      services.native.caddy.domains = f.caddyProxies cfg [ { inherit (cfg) subdomain port; noStore = true; } ];
+      services.native.caddy.domains = f.caddyProxies cfg
+        (map (sub: { subdomain = sub; inherit (cfg) port; noStore = true; }) cfg.subdomains);
       assertions = [ (f.caddyDomainsAssert "oci.${cfg.name}" cfg) ];
     })
   ]);
