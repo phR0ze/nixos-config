@@ -572,7 +572,7 @@ in
               '($want[0] | map(.key)) as $keys
                 | map(select((.key as $k | $keys | index($k) | not)
                     and (.command as $c | $retired[0] | index($c) | not))) + $want[0]' \
-              "$f" > "$tmp" && ! cmp -s "$tmp" "$f"; then
+              "$f" > "$tmp" && ! ${pkgs.diffutils}/bin/cmp -s "$tmp" "$f"; then
             mv "$tmp" "$f"
           else
             rm -f "$tmp"

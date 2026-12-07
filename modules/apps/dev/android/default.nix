@@ -192,7 +192,9 @@ in
         let image = "system-images;android-${emu.platformVersion};${emu.systemImageType};${abi}";
         in ''
           if [ ! -e "$HOME/.android/avd/${emu.avd.name}.ini" ]; then
-            ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} ANDROID_USER_HOME="$HOME/.android" \
+            # Activation runs with a minimal PATH, so point avdmanager at the JDK explicitly
+            JAVA_HOME=${pkgs.jdk.home} ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} \
+            ANDROID_USER_HOME="$HOME/.android" \
               ${androidSdk}/bin/avdmanager -s create avd -n ${emu.avd.name} -d ${lib.escapeShellArg emu.avd.device} \
                 -k ${lib.escapeShellArg image} <<< no \
               || echo "android: couldn't create the ${emu.avd.name} AVD" >&2

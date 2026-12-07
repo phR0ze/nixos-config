@@ -46,6 +46,10 @@
 # - patches/0010-feat-thread-jump-working.patch: `thread.jumpWorking.1` to `.9` keybinding commands,
 #   opening the Nth thread of the sidebar's Working section, collapsed or not, with their own hints on
 #   its rows (apps/web/src/components/Sidebar.tsx)
+# - patches/0012-feat-project-icon-browse-any-folder.patch: the project icon file picker browses
+#   the project's machine when a path (`/`, `~/`, `../`) is typed or "Browse other folders…" is
+#   picked, listing folders and image files, and saves the pick as an absolute path. Upstream's own
+#   "Open in Files" dialog is local-only (apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files

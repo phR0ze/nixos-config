@@ -1,0 +1,274 @@
+feat(web): pick a project icon file from any folder on the project's machine
+
+The icon file picker only searched the project's own files; its "Open in Files" escape hatch is a
+native dialog, offered only for projects on the local environment. Typing a path (`/`, `~/`,
+`../`) or choosing "Browse other folders…" now browses the project's server like the add-project
+picker: folders to step through and the image files in each. The pick is saved as an absolute
+path, which the server already serves as an external icon override.
+
+diff --git a/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx b/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
+index 30012975..0b36f726 100644
+--- a/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
++++ b/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
+@@ -1,17 +1,34 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { m as resolveMessage } from "~/i18n/messages";
+ import { useAtomValue } from "@effect/atom-react";
++import {
++  filterFilesystemBrowseEntries,
++  getFilesystemBrowsePath,
++} from "@t3tools/client-runtime/state/filesystem";
++import {
++  appendBrowsePathSegment,
++  ensureBrowseDirectoryPath,
++} from "@t3tools/client-runtime/state/projects";
+ import type { EnvironmentId } from "@t3tools/contracts";
+ import { isWindowsAbsolutePath } from "@t3tools/shared/path";
++import { isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
++import { CornerLeftUpIcon, FolderIcon, FolderSearchIcon } from "lucide-react";
+ import { msg, useGT, useMessages } from "gt-react";
+ import { useState } from "react";
+ 
+ import type { MessageResolver } from "~/i18n/messages";
+ import { primaryServerKeybindingsAtom } from "~/state/server";
++import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
++import { projectEnvironment } from "~/state/projects";
++import { useEnvironmentQuery } from "~/state/query";
+ import { useTheme } from "~/hooks/useTheme";
+ import { getLocalFileManagerName, isWindowsPlatform } from "~/lib/utils";
+ import { CommandPaletteContent } from "../CommandPaletteContent";
+-import type { CommandPaletteActionItem } from "../CommandPalette.logic";
++import {
++  type CommandPaletteActionItem,
++  type CommandPaletteGroup,
++  ITEM_ICON_CLASS,
++} from "../CommandPalette.logic";
+ import { CommandPaletteResults } from "../CommandPaletteResults";
+ import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+ import {
+@@ -49,6 +66,8 @@ export function ProjectFaviconPickerDialog(props: {
+   readonly onPickExternal?: () => Promise<string | null>;
+   readonly onSelect: (path: string) => void;
+   readonly open: boolean;
++  /** Local: the server's browse platform, so typed paths browse the project's machine. */
++  readonly platform?: string;
+   readonly projectName: string;
+ }) {
+   const gt = useGT();
+@@ -56,10 +75,40 @@ export function ProjectFaviconPickerDialog(props: {
+   const [query, setQuery] = useState("");
+   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+   const [isPickingExternal, setIsPickingExternal] = useState(false);
++  // Local: a path typed into the search (`/`, `~/`, `../`) browses the project's machine, so an
++  // icon can come from any folder there, not only the project. The server keeps absolute icon
++  // paths as external overrides.
++  const browseAccess = useFilesystemReadAccess(props.environmentId);
++  const browsePath = getFilesystemBrowsePath(
++    query,
++    props.platform ?? "",
++    browseAccess.canReadFiles,
++  );
++  const browseQuery = useEnvironmentQuery(
++    browsePath.isBrowsing && browsePath.directoryPath.length > 0
++      ? filesystemEnvironment.browse({
++          environmentId: props.environmentId,
++          input: { partialPath: browsePath.directoryPath, cwd: props.cwd },
++        })
++      : null,
++  );
++  const listedDirectory = browsePath.isBrowsing ? (browseQuery.data?.parentPath ?? null) : null;
++  const listedFilesQuery = useEnvironmentQuery(
++    listedDirectory !== null
++      ? projectEnvironment.listEntries({
++          environmentId: props.environmentId,
++          input: { cwd: listedDirectory, directoryPath: "" },
++        })
++      : null,
++  );
++  const browseTo = (nextQuery: string) => {
++    setHighlightedItemValue(null);
++    setQuery(nextQuery);
++  };
+   const result = useProjectFilePickerQuery(
+     props.environmentId,
+     props.cwd,
+-    query,
++    browsePath.isBrowsing ? "" : query,
+     PROJECT_FILE_PICKER_RESULT_LIMIT,
+     { imageOnly: true },
+   );
+@@ -89,6 +138,110 @@ export function ProjectFaviconPickerDialog(props: {
+     ),
+     run: async () => onSelect(match.path),
+   }));
++  const browseItem: CommandPaletteActionItem = {
++    kind: "action",
++    value: "project-favicon-browse:start",
++    searchTerms: [],
++    title: gt("Browse other folders…"),
++    description: gt("Pick an image from anywhere on this project's machine"),
++    icon: <FolderSearchIcon className={ITEM_ICON_CLASS} />,
++    keepOpen: true,
++    run: async () => browseTo(ensureBrowseDirectoryPath(props.cwd)),
++  };
++  const browseGroups = (): CommandPaletteGroup[] => {
++    const directories = filterFilesystemBrowseEntries(
++      browseQuery.data?.entries ?? [],
++      browsePath.filterQuery,
++    ).visibleEntries;
++    const imageEntries =
++      listedDirectory === null
++        ? []
++        : (listedFilesQuery.data?.entries ?? []).flatMap((entry) =>
++            entry.kind === "file" && isProjectFaviconPath(entry.path)
++              ? [
++                  {
++                    name: entry.path,
++                    fullPath: `${ensureBrowseDirectoryPath(listedDirectory)}${entry.path}`,
++                  },
++                ]
++              : [],
++          );
++    const images = filterFilesystemBrowseEntries(
++      imageEntries,
++      browsePath.filterQuery,
++    ).visibleEntries;
++    const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
++    const directoryItems: CommandPaletteActionItem[] = [
++      ...(parentPath !== null
++        ? [
++            {
++              kind: "action" as const,
++              value: "project-favicon-browse:up",
++              searchTerms: [],
++              title: "..",
++              icon: <CornerLeftUpIcon className={ITEM_ICON_CLASS} />,
++              keepOpen: true,
++              run: async () => browseTo(parentPath),
++            },
++          ]
++        : []),
++      ...directories.map((entry) => ({
++        kind: "action" as const,
++        value: `project-favicon-browse:${entry.fullPath}`,
++        searchTerms: [entry.name],
++        title: entry.name,
++        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
++        keepOpen: true,
++        run: async () => browseTo(appendBrowsePathSegment(browsePath.directoryPath, entry.name)),
++      })),
++    ];
++    const imageItems: CommandPaletteActionItem[] = images.map((entry) => ({
++      kind: "action",
++      value: `project-favicon-file:${entry.fullPath}`,
++      searchTerms: [entry.name],
++      title: entry.name,
++      description: entry.fullPath,
++      icon: (
++        <ProjectFaviconThumbnail
++          cwd={listedDirectory ?? props.cwd}
++          environmentId={props.environmentId}
++          fallback={<PierreEntryIcon pathValue={entry.name} kind="file" theme={resolvedTheme} />}
++          path={entry.name}
++        />
++      ),
++      run: async () => onSelect(entry.fullPath),
++    }));
++    return [
++      ...(directoryItems.length > 0
++        ? [
++            {
++              value: "project-favicon-directories",
++              label: gt("Directories"),
++              items: directoryItems,
++            },
++          ]
++        : []),
++      ...(imageItems.length > 0
++        ? [{ value: "project-favicon-images", label: gt("Images"), items: imageItems }]
++        : []),
++    ];
++  };
++  const groups: CommandPaletteGroup[] = browsePath.isBrowsing
++    ? browseGroups()
++    : [
++        ...(items.length > 0
++          ? [{ value: "project-favicon-files", label: props.projectName, items }]
++          : []),
++        ...(browseAccess.canReadFiles && !query.trim()
++          ? [{ value: "project-favicon-browse", label: gt("Other locations"), items: [browseItem] }]
++          : []),
++      ];
++  const browseError = browseQuery.error ?? listedFilesQuery.error;
++  const browseEmptyMessage = browseError
++    ? browseError
++    : browseQuery.isPending || listedFilesQuery.isPending
++      ? gt("Loading…")
++      : gt("No folders or image files here.");
+ 
+   return (
+     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
+@@ -132,7 +285,11 @@ export function ProjectFaviconPickerDialog(props: {
+                 </CommandFooterAction>
+               ) : null
+             }
+-            inputProps={{ placeholder: gt("Search image files…") }}
++            inputProps={{
++              placeholder: browseAccess.canReadFiles
++                ? gt("Search image files, or type / or ~/ to browse…")
++                : gt("Search image files…"),
++            }}
+             mode="none"
+             onItemHighlighted={(value) => {
+               setHighlightedItemValue(typeof value === "string" ? value : null);
+@@ -146,20 +303,20 @@ export function ProjectFaviconPickerDialog(props: {
+             value={query}
+           >
+             <CommandPaletteResults
+-              groups={
+-                items.length > 0
+-                  ? [{ value: "project-favicon-files", label: props.projectName, items }]
+-                  : []
+-              }
++              groups={groups}
+               highlightedItemValue={highlightedItemValue}
+               isActionsOnly={false}
+               keybindings={keybindings}
+               onExecuteItem={(item) => {
+                 if (item.kind !== "action") return;
+-                props.onOpenChange(false);
++                if (!item.keepOpen) props.onOpenChange(false);
+                 void item.run();
+               }}
+-              emptyStateMessage={emptyMessage(query, result.error, result.isPending, m)}
++              emptyStateMessage={
++                browsePath.isBrowsing
++                  ? browseEmptyMessage
++                  : emptyMessage(query, result.error, result.isPending, m)
++              }
+             />
+           </CommandPaletteContent>
+         </CommandDialogPopup>
+diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+index d10dfaaa..16bfb35f 100644
+--- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+@@ -35,6 +35,7 @@ import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+ import { refreshProjectFaviconUrl } from "../../state/assets";
+ import { projectEnvironment } from "../../state/projects";
+ import { ProjectFavicon } from "../ProjectFavicon";
++import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
+ import { Alert, AlertDescription } from "../ui/alert";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -746,6 +747,10 @@ function ProjectDetail({
+           : {})}
+         onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
+         open={faviconPickerOpen && canEditGroup}
++        platform={getEnvironmentBrowsePlatform(
++          environmentById.get(filePickerProject.environmentId)?.serverConfig?.environment.platform
++            .os,
++        )}
+         projectName={group.displayName}
+       />
+       {iconPickerOpen && canEditGroup ? (
