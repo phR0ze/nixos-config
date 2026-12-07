@@ -40,9 +40,10 @@ the user explicitly asks for that specific value to be included:
   encrypted secret store (e.g. sops), not in plaintext files
 * Being given a value to complete a task is not permission to persist it in files
 * If existing content or a request would spread such data, flag it instead of copying it along
+* Never decrypt sops files (`sops -d`, `sops exec-env`, scripts that decrypt); give the user the
+  command to run instead
 
 ## Development environment
-
 Use `nix develop` to enter the dev shell defined in `flake.nix` of the local project if it exists
 before running any `cargo`/`rustc`/`rustfmt`/`clippy`/`rust-analyzer` commands.
 
