@@ -212,6 +212,7 @@ let
     ${lib.optionalString desktopBackend "export T3CODE_PORT=${toString cfg.port}"}
     ${lib.optionalString (devicePath != [ ]) ''export PATH="$PATH:${lib.makeBinPath devicePath}"''}
     ${lib.concatStrings (lib.mapAttrsToList (n: v: "export ${n}=${lib.escapeShellArg v}\n") deviceEnv)}
+    ${lib.optionalString android ''export ANDROID_USER_HOME="$HOME/.android"''}
     exec ${t3code}/bin/t3code-desktop "$@"
   '');
 
@@ -631,6 +632,8 @@ in
         # Agents need the user's tools: claude/opencode, git, systemd-run, sudo wrappers
         path = [ "/run/wrappers" "/run/current-system/sw" ] ++ devicePath;
         environment = deviceEnv
+          # The session's ANDROID_USER_HOME (see apps.dev.android), %h being the user's home
+          // lib.optionalAttrs android { ANDROID_USER_HOME = "%h/.android"; }
           // lib.optionalAttrs (!cfg.policy.telemetry) { T3CODE_TELEMETRY_ENABLED = "false"; };
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " ([

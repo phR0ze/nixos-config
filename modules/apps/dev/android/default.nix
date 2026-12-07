@@ -9,7 +9,7 @@
 # - `emulator.enable` (apps.dev.t3code's `devices.android`) adds the emulator, a system image and
 #   the `emulator.avd` virtual device
 # - `home` is the SDK path for modules setting `ANDROID_HOME` on services that don't get the
-#   session's variables
+#   session's variables; such services also need `ANDROID_USER_HOME` (~/.android, see below)
 #
 # The SDK is a read-only store path, so Gradle can't download a missing platform, NDK or build tools
 # version: add it here instead. Available versions are the pinned nixpkgs'
@@ -28,7 +28,8 @@
 #
 # ### Emulator
 # - A system image is built for every `platformVersions` entry (~1 GB each), so keep the list short
-# - The AVD is created in ~/.android/avd on activation if it doesn't exist. Changing the AVD options
+# - The AVD is created in ~/.android/avd on activation if it doesn't exist; `ANDROID_USER_HOME`
+#   keeps avdmanager, the emulator and T3 Code on that one location. Changing the AVD options
 #   doesn't touch an existing one: delete it (`avdmanager delete avd -n <name>`) and the next
 #   activation recreates it. It records its system image relative to ANDROID_HOME, so SDK updates
 #   don't break it
@@ -69,7 +70,16 @@ let
 
     # See the header's Licenses section
     extraLicenses = androidLicenses;
-  }).androidsdk;
+  }).androidsdk.overrideAttrs (old: {
+    # androidenv installs cmdline-tools under their version (e.g. `cmdline-tools/23.0`), but tools
+    # such as T3 Code's device hub expect the standard `cmdline-tools/latest` layout
+    postInstall = (old.postInstall or "") + ''
+      cmdlineTools="$out/libexec/android-sdk/cmdline-tools"
+      if [ ! -e "$cmdlineTools/latest" ]; then
+        ln -s "$(ls "$cmdlineTools" | head -n1)" "$cmdlineTools/latest"
+      fi
+    '';
+  });
 
   # Every license the pinned androidenv knows, so new ones (e.g. the XR image licenses) are covered
   androidLicenses = lib.attrNames
@@ -159,7 +169,10 @@ in
       ];
 
       # Set Android Environment variables
+      # - ANDROID_USER_HOME pins the AVD/config dir: without it avdmanager and Gradle (debug
+      #   keystore) pick $XDG_CONFIG_HOME/.android while adb and the emulator use ~/.android
       environment.sessionVariables.ANDROID_HOME = cfg.home;
+      environment.sessionVariables.ANDROID_USER_HOME = "$HOME/.android";
 
       # Install custom Android SDK
       # Note: programs.adb was removed in NixOS; systemd 258 handles uaccess rules automatically.
@@ -178,8 +191,8 @@ in
       system.userActivationScripts.android-avd = lib.mkIf (emu.avd.name != null) (
         let image = "system-images;android-${emu.platformVersion};${emu.systemImageType};${abi}";
         in ''
-          if [ ! -e "''${ANDROID_AVD_HOME:-$HOME/.android/avd}/${emu.avd.name}.ini" ]; then
-            ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} \
+          if [ ! -e "$HOME/.android/avd/${emu.avd.name}.ini" ]; then
+            ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} ANDROID_USER_HOME="$HOME/.android" \
               ${androidSdk}/bin/avdmanager -s create avd -n ${emu.avd.name} -d ${lib.escapeShellArg emu.avd.device} \
                 -k ${lib.escapeShellArg image} <<< no \
               || echo "android: couldn't create the ${emu.avd.name} AVD" >&2
