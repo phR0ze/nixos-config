@@ -1,5 +1,39 @@
 # Android options
 #
+# ### Purpose
+# The one Android SDK on a host: Flutter, T3 Code's Device panel and a shell all use the SDK built
+# here through `ANDROID_HOME`. Other modules declare what they need from it rather than composing
+# their own SDK:
+# - `platformVersions`, `buildToolsVersions`, `ndk.versions` and `ndk.cmakeVersions` are lists
+#   that merge, so each module adds what it needs (apps.dev.flutter adds its versions, see there)
+# - `emulator.enable` (apps.dev.t3code's `devices.android`) adds the emulator, a system image and
+#   the `emulator.avd` virtual device
+# - `home` is the SDK path for modules setting `ANDROID_HOME` on services that don't get the
+#   session's variables
+#
+# The SDK is a read-only store path, so Gradle can't download a missing platform, NDK or build tools
+# version: add it here instead. Available versions are the pinned nixpkgs'
+# pkgs/development/mobile/androidenv/repo.json (`.packages["build-tools"]`, `.packages.ndk`, ...).
+#
+# ### Licenses
+# Accepted once, centrally: `android_sdk.accept_license` in modules/nixpkgs.nix lets nixpkgs build
+# the SDK, and the SDK is built with every license the pinned androidenv lists, written to its
+# read-only `licenses/`. That satisfies `flutter doctor`, sdkmanager and Gradle, so projects need no
+# writable SDK copy or hand-written license hashes. If `flutter doctor` reports unaccepted licenses
+# again, Google added one that nixpkgs' repo.json doesn't list yet; a nixpkgs update picks it up.
+# Project flakes with their own SDK pass the same list (see apps.dev.flutter).
+#
+# adb and fastboot come from the SDK's platform-tools, which take priority over android-tools'
+# copies; android-tools stays for the image and flashing tools the SDK lacks.
+#
+# ### Emulator
+# - A system image is built for every `platformVersions` entry (~1 GB each), so keep the list short
+# - The AVD is created in ~/.android/avd on activation if it doesn't exist. Changing the AVD options
+#   doesn't touch an existing one: delete it (`avdmanager delete avd -n <name>`) and the next
+#   activation recreates it. It records its system image relative to ANDROID_HOME, so SDK updates
+#   don't break it
+# - The admin joins `kvm`, log in again after the first deploy
+#
 # ### Getting started
 # - run: sdkmanager --list
 # ### References
@@ -8,69 +42,149 @@
 # - [Android app deloyments](https://sandervanderburg.blogspot.com/2014/02/reproducing-android-app-deployments-or.html)
 # - [Build and emulate Android apps](http://sandervanderburg.blogspot.com/2012/11/building-android-applications-with-nix.html)
 #---------------------------------------------------------------------------------------------------
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, ... }: with lib.types;
 let
   cfg = config.apps.dev.android;
-  host = config.host;
+  emu = cfg.emulator;
+  abi = if pkgs.stdenv.hostPlatform.isAarch64 then "arm64-v8a" else "x86_64";
 
-  # Install Android SDK and NDK with custom versions and components
-  # Android 10, API 29, 
-  # Android tools/platform/build tools should be latest version
-  androidComposition = pkgs.androidenv.composeAndroidPackages {
+  androidSdk = (pkgs.androidenv.composeAndroidPackages {
     # These default to latest or false so we're good unless it doesn't work
     # pkgs/development/mobile/androidenv/compose-android-packages.nix
-    #toolsVersion = "26.1.1";
-    #platformToolsVersion = "33.0.3";
-    #buildToolsVersions = [ "30.0.3" ];
-    #emulatorVersion = "34.1.9";
-    #cmakeVersions = [ "3.10.2" ];
-    #ndkVersions = [ "22.0.7026061" ];
-    includeNDK = true;
-    includeEmulator = true;
-    platformVersions = [ "29" ];
-    systemImageTypes = [ "google_apis_playstore" ];
-    abiVersions = [ "armeabi-v7a" "arm64-v8a" ];
+    inherit (cfg) platformVersions buildToolsVersions;
+    includeNDK = cfg.ndk.enable;
+    ndkVersions = cfg.ndk.versions;
+    includeCmake = cfg.ndk.enable;                      # Native builds alongside the NDK
+    cmakeVersions = cfg.ndk.cmakeVersions;
+    includeEmulator = emu.enable;
+    includeSystemImages = emu.enable;
+    systemImageTypes = [ emu.systemImageType ];
+    abiVersions = [ abi ];                              # The host's, for a hardware-accelerated emulator
     useGoogleAPIs = false;
     useGoogleTVAddOns = false;
     includeSources = false;
-    includeSystemImages = false;
     includeExtras = [
       "extras;google;gcm"
     ];
 
-    # Accepts all license for Flutter if `android_sdk.accept_licenses = true` is set.
-    # https://github.com/NixOS/nixpkgs/issues/267263#issuecomment-1833769682
-    extraLicenses = [
-      "android-googletv-license"
-      "android-sdk-arm-dbt-license"
-      "android-sdk-license"
-      "android-sdk-preview-license"
-      "google-gdk-license"
-      "intel-android-extra-license"
-      "intel-android-sysimage-license"
-      "mips-android-sysimage-license"            
-    ];
-  };
-  androidSdk = androidComposition.androidsdk;
+    # See the header's Licenses section
+    extraLicenses = androidLicenses;
+  }).androidsdk;
+
+  # Every license the pinned androidenv knows, so new ones (e.g. the XR image licenses) are covered
+  androidLicenses = lib.attrNames
+    (lib.importJSON "${pkgs.path}/pkgs/development/mobile/androidenv/repo.json").licenses;
 in
 {
   options = {
     apps.dev.android = {
       enable = lib.mkEnableOption "Install and configure android tooling";
+
+      platformVersions = lib.mkOption {
+        description = "SDK platform API levels; definitions from several modules are merged";
+        type = listOf str;
+        default = [ "36" ];
+      };
+
+      buildToolsVersions = lib.mkOption {
+        description = "Build tools versions, `latest` or exact ones; definitions are merged";
+        type = listOf str;
+        default = [ "latest" ];
+      };
+
+      ndk = {
+        enable = lib.mkEnableOption "the NDK and CMake for native code";
+
+        versions = lib.mkOption {
+          description = "NDK versions, `latest` or exact ones (Gradle wants the exact version a project names)";
+          type = listOf str;
+          default = [ "latest" ];
+        };
+
+        cmakeVersions = lib.mkOption {
+          description = "CMake versions installed with the NDK, `latest` or exact ones; definitions are merged";
+          type = listOf str;
+          default = [ "latest" ];
+        };
+      };
+
+      emulator = {
+        enable = lib.mkEnableOption "the emulator, a system image and an AVD";
+
+        platformVersion = lib.mkOption {
+          description = "API level of the AVD's system image, one of `platformVersions`";
+          type = str;
+          default = lib.last cfg.platformVersions;
+          defaultText = lib.literalExpression "lib.last config.apps.dev.android.platformVersions";
+        };
+
+        systemImageType = lib.mkOption {
+          description = "System image type, e.g. `google_apis`, `google_apis_playstore`";
+          type = str;
+          default = "google_apis";
+        };
+
+        avd = {
+          name = lib.mkOption {
+            description = "Name of the AVD created on activation; null creates none";
+            type = nullOr (strMatching "[A-Za-z0-9._-]+");
+            default = "pixel";
+          };
+
+          device = lib.mkOption {
+            description = "Hardware profile id for the AVD (`avdmanager list device`)";
+            type = str;
+            default = "pixel_7";
+          };
+        };
+      };
+
+      home = lib.mkOption {
+        description = "Path of the composed SDK, what `ANDROID_HOME` is set to";
+        type = str;
+        readOnly = true;
+        default = "${androidSdk}/libexec/android-sdk";
+        defaultText = lib.literalExpression "\"\${androidSdk}/libexec/android-sdk\"";
+      };
     };
   };
- 
-  config = lib.mkIf (cfg.enable) {
 
-    # Set Android Environment variables
-    environment.sessionVariables.ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
+  config = lib.mkIf (cfg.enable) (lib.mkMerge [
+    {
+      assertions = [
+        {
+          assertion = !emu.enable || lib.elem emu.platformVersion cfg.platformVersions;
+          message = "apps.dev.android.emulator.platformVersion must be one of apps.dev.android.platformVersions";
+        }
+      ];
 
-    # Install custom Android SDK
-    # Note: programs.adb was removed in NixOS; systemd 258 handles uaccess rules automatically.
-    environment.systemPackages = [
-      pkgs.jdk                # Android dependency
-      pkgs.android-tools      # Provides adb, fastboot, etc.
-      androidSdk              # Custom Android SDK
-    ];
-  };
+      # Set Android Environment variables
+      environment.sessionVariables.ANDROID_HOME = cfg.home;
+
+      # Install custom Android SDK
+      # Note: programs.adb was removed in NixOS; systemd 258 handles uaccess rules automatically.
+      environment.systemPackages = [
+        pkgs.jdk                # Android dependency
+        pkgs.android-tools      # Image and flashing tools (simg2img, lpmake, mkbootimg, avbtool, ...)
+        (lib.hiPrio androidSdk) # Custom Android SDK; its adb/fastboot win over android-tools'
+      ];
+    }
+
+    (lib.mkIf emu.enable {
+      # The emulator needs /dev/kvm
+      system.users.admin.extraGroups = [ "kvm" ];
+
+      # avdmanager only writes the AVD's config; the emulator creates its disks on first boot
+      system.userActivationScripts.android-avd = lib.mkIf (emu.avd.name != null) (
+        let image = "system-images;android-${emu.platformVersion};${emu.systemImageType};${abi}";
+        in ''
+          if [ ! -e "''${ANDROID_AVD_HOME:-$HOME/.android/avd}/${emu.avd.name}.ini" ]; then
+            ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} \
+              ${androidSdk}/bin/avdmanager -s create avd -n ${emu.avd.name} -d ${lib.escapeShellArg emu.avd.device} \
+                -k ${lib.escapeShellArg image} <<< no \
+              || echo "android: couldn't create the ${emu.avd.name} AVD" >&2
+          fi
+        '');
+    })
+  ]);
 }

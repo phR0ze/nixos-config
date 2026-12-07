@@ -64,6 +64,24 @@
 # NOTE: T3 Code refuses to start with a policy it can't fully enforce (unknown keys, wrong types),
 # so after a version bump verify it with `t3 policy check /etc/t3code/policy.json`.
 #
+# ### Devices
+# `devices.enable` turns on Settings → Devices: the Device panel streams emulators and USB-connected
+# Android phones beside a thread, and with `devices.agents.enable` agents drive them through T3
+# Code's `device_*` tools and `agent-device`. Both toggles and the first-run device setup are
+# unlocked policy defaults, like `autoSettleAfterDays`: they stay changeable in the app (and per
+# project for agent access), and a value already saved in the user's settings wins over Nix's. With
+# `devices.enable` off nothing is set, so the app's own toggle still works without the tooling below.
+# iOS Simulators need macOS, so on NixOS only Android is local; a Mac can still be added as an SSH
+# device source in the app.
+# - npm goes on the server's and the desktop app's PATH (not the system's): T3 Code installs its
+#   pinned expo-device-hub and agent-device versions with it into ~/.t3 from the npm registry
+# - `devices.android.enable` turns on `apps.dev.android` with its emulator, the host's one Android
+#   SDK shared with Flutter and the shell (platforms, system image, AVD and `kvm` are configured
+#   there), passes its ANDROID_HOME to the server and the app, and adds ffmpeg with libx264 for
+#   emulator video (SERVE_EMU_FFMPEG)
+# - Restart the server after a deploy that changes this (see Server)
+# - Live video needs HTTPS or localhost: clients over plain-HTTP LAN get still images
+#
 # ### Keybindings
 # `keybindings` are merged into each user's ~/.t3/userdata/keybindings.json on every activation and
 # login, by `key`: a declared rule replaces all rules with that key, and every other rule (T3 Code's
@@ -152,6 +170,18 @@ let
     done
   '';
 
+  # See the header's Devices section
+  inherit (cfg) devices;
+  android = devices.enable && devices.android.enable;
+
+  # What the server, and the desktop app's own backend, need for devices. ANDROID_HOME is also a
+  # session variable, but the server's user service doesn't get those.
+  deviceEnv = lib.optionalAttrs android {
+    ANDROID_HOME = config.apps.dev.android.home;
+    SERVE_EMU_FFMPEG = lib.getExe pkgs.ffmpeg-headless;  # Has libx264
+  };
+  devicePath = lib.optionals devices.enable [ pkgs.nodejs ];   # npm installs the device tools
+
   # Merged into desktop-settings.json by the launcher
   desktopSettings = pkgs.writeText "t3code-desktop-settings.json" (builtins.toJSON {
     localEnvironmentEnabled = desktopBackend;
@@ -180,6 +210,8 @@ let
     ) || echo "t3code-desktop: couldn't apply the Nix settings to $f" >&2
     export T3CODE_DESKTOP_LAUNCHER_PATH="/run/current-system/sw/bin/t3code-desktop"
     ${lib.optionalString desktopBackend "export T3CODE_PORT=${toString cfg.port}"}
+    ${lib.optionalString (devicePath != [ ]) ''export PATH="$PATH:${lib.makeBinPath devicePath}"''}
+    ${lib.concatStrings (lib.mapAttrsToList (n: v: "export ${n}=${lib.escapeShellArg v}\n") deviceEnv)}
     exec ${t3code}/bin/t3code-desktop "$@"
   '');
 
@@ -294,6 +326,26 @@ in
           '';
           type = bool;
           default = false;
+        };
+      };
+
+      # See the header's Devices section
+      devices = {
+        enable = lib.mkEnableOption "the Device panel for emulators and phones (Settings → Devices)";
+
+        agents.enable = lib.mkOption {
+          description = "Let agents open and drive devices (Settings → Devices → Agents can use devices)";
+          type = bool;
+          default = true;
+        };
+
+        android.enable = lib.mkOption {
+          description = ''
+            Use local Android emulators and phones: turns on `apps.dev.android` with its emulator
+            (configure the SDK, system image and AVD there)
+          '';
+          type = bool;
+          default = true;
         };
       };
 
@@ -490,6 +542,12 @@ in
           enablePreviewTunnel = { value = sharing.previewTunnel.enable; locked = true; };
           guestSharingEnabled = { value = sharing.guestLinks.enable; locked = true; };
           linkedEnvironmentsEnabled = { value = sharing.linkedEnvironments.enable; locked = true; };
+        } // lib.optionalAttrs devices.enable {
+          # Unlocked defaults: toggling them in the app still wins (see the header's Devices section)
+          enableDeviceSupport = { value = true; locked = false; };
+          enableAgentDeviceAccess = { value = devices.agents.enable; locked = false; };
+          # Skips the panel's first-run setup, whose only question Nix answers
+          deviceOnboardingCompleted = { value = true; locked = false; };
         } // lib.optionalAttrs (cfg.theme.id != null) {
           defaultTheme = { value = cfg.theme.id; locked = false; };
         };
@@ -539,6 +597,10 @@ in
       apps.dev.opencode.enable = true;
     })
 
+    (lib.mkIf (cfg.enable && android) {
+      apps.dev.android = { enable = true; emulator.enable = true; };
+    })
+
     (lib.mkIf (cfg.enable && cfg.server.enable) {
       assertions = [
         {
@@ -567,8 +629,9 @@ in
         wantedBy = [ "default.target" ];
         unitConfig.ConditionUser = toString cfg.server.uid;
         # Agents need the user's tools: claude/opencode, git, systemd-run, sudo wrappers
-        path = [ "/run/wrappers" "/run/current-system/sw" ];
-        environment = lib.optionalAttrs (!cfg.policy.telemetry) { T3CODE_TELEMETRY_ENABLED = "false"; };
+        path = [ "/run/wrappers" "/run/current-system/sw" ] ++ devicePath;
+        environment = deviceEnv
+          // lib.optionalAttrs (!cfg.policy.telemetry) { T3CODE_TELEMETRY_ENABLED = "false"; };
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " ([
             "${t3code}/bin/t3" "serve"
