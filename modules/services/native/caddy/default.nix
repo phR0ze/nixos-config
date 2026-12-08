@@ -52,12 +52,14 @@ let
   hasProxies = lib.any (zone: proxiesOf zone != [ ]) zones;
 
   # Plain HTTP to the backend, or HTTPS without certificate checks for self-signed LAN appliances
-  reverseProxy = p: if p.tlsSkipVerify then ''
-    reverse_proxy https://${p.host}:${toString p.port} {
-          transport http {
-            tls_insecure_skip_verify
-          }
-        }'' else "reverse_proxy ${p.host}:${toString p.port}";
+  # - forwardClientIp: `{client_ip}` is the first untrusted hop from the right (trusted_proxies_strict)
+  reverseProxy = p: let
+    upstream = "${lib.optionalString p.tlsSkipVerify "https://"}${p.host}:${toString p.port}";
+    directives = lib.optional p.forwardClientIp "header_up X-Forwarded-For {client_ip}"
+      ++ lib.optional p.tlsSkipVerify "transport http {\n  tls_insecure_skip_verify\n}";
+    indent = s: lib.concatMapStrings (l: "          ${l}\n") (lib.splitString "\n" s);
+  in if directives == [ ] then "reverse_proxy ${upstream}"
+    else "reverse_proxy ${upstream} {\n${lib.concatMapStrings indent directives}        }";
 
   # One `*.<zone>` site per zone with only that zone's proxies, each with its own wildcard
   # certificate requested with that zone's own token

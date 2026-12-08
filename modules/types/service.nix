@@ -102,8 +102,12 @@
   };
 
   # Shared container-hardening fields, matching the baseline Newt already runs with (see
-  # `newt.nix`): cap-drop=ALL, no-new-privileges, read-only rootfs. All default to `false` — a
-  # no-op for any module that doesn't opt in — because none of them are safe to flip on blind.
+  # `newt.nix`): cap-drop=ALL, no-new-privileges, read-only rootfs. Modules turn them into podman
+  # flags with `f.contHardening` (funcs/service.nix), never by hand. The full set for an exposed
+  # service (rootless, egress containment, image pinning) is in tech-docs
+  # `homelab/security/container_hardening/README.md`, with `oci/oneup` as its reference.
+  # All default to `false` — a no-op for any module that doesn't opt in — because none of them are
+  # safe to flip on blind.
   # In particular, any app whose entrypoint runs as root and drops privileges itself via
   # PUID/PGID (Homarr, Stirling-PDF — search for that pattern before enabling these there) needs
   # capabilities like CAP_CHOWN/CAP_SETUID/CAP_SETGID during that startup dance, and often writes
@@ -130,9 +134,11 @@
 
   readOnlyRootfs = lib.mkOption {
     description = ''
-      Run the container with `--read-only` plus a small writable `/tmp` tmpfs. Only safe for a
-      service that never writes outside its declared `volumes` at runtime — verify the image
-      doesn't download/generate anything into its own rootfs at startup before enabling.
+      Run the container with `--read-only` and a noexec/nosuid/nodev `/tmp` tmpfs as its only
+      scratch space: `--read-only-tmpfs=false` drops podman's default writable (and executable)
+      /run and /var/tmp and leaves /dev/shm read-only. Only safe for a service that never writes
+      outside its declared `volumes` and `/tmp` at runtime — verify the image doesn't
+      download/generate anything into its own rootfs, /run or /var/tmp at startup before enabling.
     '';
     type = types.bool;
     default = defaults.readOnlyRootfs or false;

@@ -453,9 +453,7 @@ let
         ''--health-cmd=["CMD","test","-f","/tmp/newt-healthy"]''
         "--health-interval=30s"
         "--health-start-period=60s"
-      ] ++ lib.optionals cfg.capDropAll [ "--cap-drop=ALL" ]
-        ++ lib.optionals cfg.noNewPrivileges [ "--security-opt=no-new-privileges" ]
-        ++ lib.optionals cfg.readOnlyRootfs [ "--read-only" "--tmpfs=/tmp" ];
+      ] ++ f.contHardening { inherit cfg; };
     };
 
     # No firewall rule needed: outbound only, and podman.nix's `iifname "podman*"` rule already

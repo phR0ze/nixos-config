@@ -29,13 +29,16 @@ translated to an unrelated, unprivileged UID range on the host. Concretely:
 own internal tmpfs), so remapping its UID doesn't affect anything else.
 
 ## Why not roll it out everywhere yet
-`homarr`, `oneup`, and `stirling-pdf` all have `systemd.tmpfiles.rules`-created
-`/var/lib/${cfg.name}/appdata` directories owned by a specific host UID (2000/2001/2002
-respectively). `--userns=auto` would break write access to those, since the in-container UID no
-longer maps to the host UID that owns the directory. Rolling this out to those services would need
-one of:
+`homarr` and `stirling-pdf` both have `systemd.tmpfiles.rules`-created
+`/var/lib/${cfg.name}/appdata` directories owned by a specific host UID (2000/2001 respectively).
+`--userns=auto` would break write access to those, since the in-container UID no longer maps to
+the host UID that owns the directory. Rolling this out to those services would need one of:
 - idmapped bind mounts (`-v host:container:U`, or podman's newer `--mount ...,idmap`), or
 - leaving those services on direct UID passthrough and only remapping stateless/no-volume services.
+
+`oneup` went another way: it runs under its own user's rootless podman, with
+`--userns=keep-id:uid=65532,gid=65532` mapping the image's user onto that host UID (see
+`modules/services/oci/oneup` and tech-docs `homelab/security/container_hardening/README.md`).
 
 ## Open questions to resolve before implementing
 - Confirm the podman version in nixpkgs pin (`d407951447dcd00442e97087bf374aad70c04cea`) supports

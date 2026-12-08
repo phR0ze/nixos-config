@@ -1,0 +1,236 @@
+feat(web): `@` mentions browse paths outside the project
+
+The composer's `@` search only covers the project: the server drops a leading `../` from the
+query, so `@../oneup` searched the project for "oneup". A query starting with `../`, `/` or `~/`
+now browses the project's machine instead: folders to step into (picking one continues the
+query, and its first entry links the folder itself) and the files in each. Picks link by
+absolute path.
+
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 5b4958f9..5f6cfb51 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -2087,6 +2087,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     if (!trigger) return;
+     if (item.type === "path") {
+       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
++      // Local: a folder outside the project opens instead of being linked; its first entry links it
++      if (item.browseQuery !== undefined) {
++        const applied = applyPromptReplacement(
++          trigger.rangeStart,
++          trigger.rangeEnd,
++          `@${item.browseQuery}`,
++          { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
++        );
++        if (applied) setComposerHighlightedItemId(null);
++        return;
++      }
+       const replacement = `${serializeComposerFileLink(item.path)} `;
+       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+         snapshot.value,
+diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
+index 8417104b..4c12dd96 100644
+--- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
++++ b/apps/web/src/components/chat/ComposerCommandMenu.tsx
+@@ -45,6 +45,8 @@ export type ComposerCommandItem =
+       path: string;
+       pathKind: ProjectEntry["kind"];
+       searchTarget: ComposerPathSearchTarget;
++      /** Local: a folder outside the project; picking it browses into it with this `@` query. */
++      browseQuery?: string;
+       label: string;
+       description: string;
+     }
+diff --git a/apps/web/src/components/chat/useComposerFilesystemMentions.ts b/apps/web/src/components/chat/useComposerFilesystemMentions.ts
+new file mode 100644
+index 00000000..a653deb6
+--- /dev/null
++++ b/apps/web/src/components/chat/useComposerFilesystemMentions.ts
+@@ -0,0 +1,127 @@
++import {
++  filterFilesystemBrowseEntries,
++  getFilesystemBrowsePath,
++} from "@t3tools/client-runtime/state/filesystem";
++import { appendBrowsePathSegment } from "@t3tools/client-runtime/state/projects";
++import type { EnvironmentId, FilesystemBrowseEntry } from "@t3tools/contracts";
++
++import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
++import { projectEnvironment } from "~/state/projects";
++import { useEnvironmentQuery } from "~/state/query";
++
++/** Entries offered per folder; the rest are reached by typing more of the name. */
++const COMPOSER_FILESYSTEM_MENTION_LIMIT = 50;
++
++/**
++ * Local: an `@` query naming a path outside the project (`../`, `/`, `~/`) browses the project's
++ * machine instead of searching the project, which drops the leading `../` and searches inside it.
++ */
++export function isComposerFilesystemMentionQuery(query: string): boolean {
++  return query.startsWith("../") || query.startsWith("/") || query.startsWith("~/");
++}
++
++export interface ComposerFilesystemMention {
++  /** Absolute path the mention links to. */
++  readonly path: string;
++  readonly kind: "file" | "directory";
++  readonly label: string;
++  readonly description: string;
++  /** Set on folders: picking one continues browsing with this `@` query instead of linking it. */
++  readonly browseQuery?: string;
++}
++
++function trimTrailingSeparator(path: string): string {
++  return path.length > 1 ? path.replace(/\/+$/, "") : path;
++}
++
++function basename(path: string): string {
++  const trimmed = trimTrailingSeparator(path);
++  return trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
++}
++
++export function useComposerFilesystemMentions(input: {
++  readonly environmentId: EnvironmentId;
++  readonly cwd: string | null;
++  readonly query: string | null;
++  readonly thisFolderLabel: string;
++}) {
++  const query = input.query?.trim() ?? "";
++  const active =
++    input.query !== null && input.cwd !== null && isComposerFilesystemMentionQuery(query);
++  const access = useFilesystemReadAccess(active ? input.environmentId : null);
++  const browsePath = getFilesystemBrowsePath(active ? query : "", "", active);
++  const browseQuery = useEnvironmentQuery(
++    active && access.canReadFiles && input.cwd !== null && browsePath.directoryPath.length > 0
++      ? filesystemEnvironment.browse({
++          environmentId: input.environmentId,
++          input: { partialPath: browsePath.directoryPath, cwd: input.cwd },
++        })
++      : null,
++  );
++  const listedDirectory = active ? (browseQuery.data?.parentPath ?? null) : null;
++  const filesQuery = useEnvironmentQuery(
++    listedDirectory !== null
++      ? projectEnvironment.listEntries({
++          environmentId: input.environmentId,
++          input: { cwd: listedDirectory, directoryPath: "" },
++        })
++      : null,
++  );
++
++  const entries = ((): ComposerFilesystemMention[] => {
++    if (!active || listedDirectory === null) return [];
++    const directory = trimTrailingSeparator(listedDirectory);
++    const childPath = (name: string) => (directory === "/" ? `/${name}` : `${directory}/${name}`);
++    const folders = filterFilesystemBrowseEntries(
++      browseQuery.data?.entries ?? [],
++      browsePath.filterQuery,
++    ).visibleEntries;
++    const fileEntries: FilesystemBrowseEntry[] = (filesQuery.data?.entries ?? []).flatMap(
++      (entry) =>
++        entry.kind === "file" && !entry.path.includes("/")
++          ? [{ name: entry.path, fullPath: childPath(entry.path) }]
++          : [],
++    );
++    const files = filterFilesystemBrowseEntries(
++      fileEntries,
++      browsePath.filterQuery,
++    ).visibleEntries;
++    const thisFolder: ComposerFilesystemMention[] =
++      browsePath.filterQuery.length === 0 && directory !== "/"
++        ? [
++            {
++              path: directory,
++              kind: "directory",
++              label: basename(directory),
++              description: input.thisFolderLabel,
++            },
++          ]
++        : [];
++    return [
++      ...thisFolder,
++      ...folders.map((entry) => ({
++        path: entry.fullPath,
++        kind: "directory" as const,
++        label: entry.name,
++        description: browsePath.directoryPath,
++        browseQuery: appendBrowsePathSegment(browsePath.directoryPath, entry.name),
++      })),
++      ...files.map((entry) => ({
++        path: entry.fullPath,
++        kind: "file" as const,
++        label: entry.name,
++        description: browsePath.directoryPath,
++      })),
++    ].slice(0, COMPOSER_FILESYSTEM_MENTION_LIMIT);
++  })();
++
++  return {
++    active,
++    entries,
++    isPending:
++      active &&
++      (access.isPending ||
++        browseQuery.isPending ||
++        (listedDirectory !== null && filesQuery.isPending)),
++  };
++}
+diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
+index 29526052..9aefa418 100644
+--- a/apps/web/src/components/chat/useComposerMenuItems.ts
++++ b/apps/web/src/components/chat/useComposerMenuItems.ts
+@@ -49,6 +49,7 @@ import {
+   rankPullRequestMatches,
+ } from "../pullRequest/pullRequestList.logic";
+ import type { ComposerCommandItem } from "./ComposerCommandMenu";
++import { useComposerFilesystemMentions } from "./useComposerFilesystemMentions";
+ import { matchComposerModelItems } from "./composerModelMentions";
+ import type { ModelEsque } from "./providerIconUtils";
+ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -141,11 +142,18 @@ export function useComposerMenuItems({
+     ...identity,
+     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
+   }));
++  // Local: `@../`, `@/` and `@~/` browse the project's machine instead of searching the project
++  const filesystemMentions = useComposerFilesystemMentions({
++    environmentId,
++    cwd: isPathTrigger ? gitCwd : null,
++    query: isPathTrigger ? pathTriggerQuery : null,
++    thisFolderLabel: gt("This folder"),
++  });
+   const workspaceEntries = useComposerPathSearch(
+     {
+       environmentId,
+-      cwd: isPathTrigger ? gitCwd : null,
+-      query: isPathTrigger ? pathTriggerQuery : null,
++      cwd: isPathTrigger && !filesystemMentions.active ? gitCwd : null,
++      query: isPathTrigger && !filesystemMentions.active ? pathTriggerQuery : null,
+     },
+     messages,
+   );
+@@ -240,6 +248,16 @@ export function useComposerMenuItems({
+           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
+           query: composerTrigger.query,
+         }),
++        ...filesystemMentions.entries.map((entry) => ({
++          id: `path:${entry.browseQuery === undefined ? entry.kind : "browse"}:${entry.path}`,
++          type: "path" as const,
++          path: entry.path,
++          pathKind: entry.kind,
++          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
++          label: entry.label.normalize("NFC"),
++          description: entry.description.normalize("NFC"),
++          ...(entry.browseQuery === undefined ? {} : { browseQuery: entry.browseQuery }),
++        })),
+         ...workspaceEntries.entries.map((entry) => ({
+           id: `path:${entry.kind}:${entry.path}`,
+           type: "path" as const,
+@@ -416,7 +434,8 @@ export function useComposerMenuItems({
+     return [];
+   })();
+   const isLoading =
+-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
++    (composerTriggerKind === "path" &&
++      (workspaceEntries.isPending || filesystemMentions.isPending)) ||
+     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
+       workspaceSkillsScanning) ||
+     (composerTriggerKind === "pull-request" &&

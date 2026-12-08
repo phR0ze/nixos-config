@@ -56,22 +56,22 @@
       enable = true; port = 8081; user.uid = 2001; tag = "3.5.0";
     };
     services.oci.oneup = {
-      enable = true; port = 8082; user.uid = 2002; tag = "latest";
+      enable = true; port = 8082; user.uid = 2002;
       subdomains = [ "oneup" "oneup-vpn" ];
     };
     services.oci.ghost = {
-      enable = true; port = 8083; user.uid = 2003; tag = "6.81.0"; dbTag = "8.0.46";
+      enable = true; port = 8083; user.uid = 2003;
       mail.enable = false;    # no SMTP provider yet; also disables new-device login codes
     };
     services.native.vaultwarden = {
-      enable = true; port = 8222; subdomains = [ "vault" "vault-vpn" ];
+      enable = true; port = 8222; uid = 2006; subdomains = [ "vault" "vault-vpn" ];
     };
     services.native.immich = {
       enable = true; port = 2283; subdomains = [ "immich" "immich-vpn" ];
       cuda = true; cudaCapabilities = [ "7.5" ];    # GTX 1660 (Turing)
     };
     services.native.immich-public-proxy = {
-      enable = true; port = 2284;
+      enable = true; port = 2284; uid = 2007;
     };
     services.native.nextcloud = {
       enable = true; port = 8090; subdomains = [ "nextcloud" "nextcloud-vpn" ];

@@ -39,6 +39,20 @@
 #    stays on this disk, so pair it with something that keeps history off-box (e.g. restic).
 #    `backupDir` is forwarded from `host.backupDir`; `null` (the default) disables backups.
 #
+# ### Egress containment
+# Vaultwarden runs as its own `vaultwarden` user with a pinned `uid`, so the `vaultwarden-egress`
+# nftables table (`f.userEgress`, the same rule as OneUp's) confines its outbound connections by
+# socket owner: systemd-resolved's stub on 127.0.0.53 and public addresses (website icons) only.
+# Nothing on the LAN, the host's other services or container networks, so a compromised server
+# can't pivot into the homelab. Replies to Caddy's requests are unaffected.
+# - Pinning `uid` on a host where the user already exists doesn't renumber it (NixOS only warns),
+#   so `f.uidGuard` refuses to start Vaultwarden until it matches. Renumber once, after which
+#   systemd re-chowns `/var/lib/vaultwarden` on the next start:
+#     sudo systemctl stop vaultwarden
+#     sudo usermod -u <uid> vaultwarden && sudo groupmod -g <uid> vaultwarden
+#     sudo systemctl start vaultwarden
+# - Debug: `sudo nft list table inet vaultwarden-egress`
+#
 # ### Backup process
 # Backups are handled automatically and safely with the defaults to trigger a nightly run that will
 # backup /var/lib/vaultwarden to <backupDir>/vaultwarden from there its up to you to then schedule
@@ -90,6 +104,16 @@ in
         type = types.port;
         default = 8222;
         description = "Port the Vaultwarden web/API server listens on.";
+      };
+
+      uid = lib.mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        example = 2006;
+        description = ''
+          Pinned uid (and gid) of the `vaultwarden` user, which its egress rule matches - see
+          "Egress containment" above for renumbering an existing user.
+        '';
       };
 
       domain = lib.mkOption {
@@ -201,6 +225,13 @@ in
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
+      assertions = [
+        { assertion = cfg.uid != null;
+          message = "services.native.vaultwarden requires 'uid', the pinned uid its egress rule matches"; }
+        { assertion = config.networking.nftables.enable;
+          message = "services.native.vaultwarden requires networking.nftables.enable — its egress containment is nftables-only"; }
+      ];
+
       # Enable Vaultwarden server
       # - IP_HEADER: the client IP keys the login/admin rate limits. Behind Caddy it arrives in
       #   X-Forwarded-For (Vaultwarden defaults to X-Real-IP, which Caddy doesn't send, so every
@@ -222,6 +253,17 @@ in
       };
 
       networking.firewall.allowedTCPPorts = lib.optionals (!cfg.caddy) [ cfg.port ];
+
+      # See "Egress containment" above
+      users.users.vaultwarden.uid = cfg.uid;
+      users.groups.vaultwarden.gid = cfg.uid;
+      systemd.services.vaultwarden.serviceConfig.ExecStartPre =
+        lib.mkIf (cfg.uid != null) [ (f.uidGuard "vaultwarden" cfg.uid) ];
+      networking.nftables.tables.vaultwarden-egress = lib.mkIf (cfg.uid != null) (f.userEgress {
+        uids = [ cfg.uid ];
+        allow = [ "ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept" ];
+        internet = true;
+      });
 
       environment.systemPackages = [
         pkgs.vaultwarden      # Vaultwarden server, `vaultwarden hash` generates an Argon2 admin token

@@ -652,11 +652,15 @@ in
     # Shared OCI service forwarding, see `ociForward` above. Pangolin and Portainer are not in this
     # list: neither is built on modules/types/service.nix, so they have no common field set to
     # forward (Pangolin has its own block below).
-    (lib.mkIf config.services.oci.ghost.enable { services.oci.ghost = ociForward "ghost"; })
+    # Ghost and OneUp run rootless on pasta, so they have no podman network `subnet`/`ip`, and pin
+    # their images (and so `tag`) in their own package.nix
+    (lib.mkIf config.services.oci.ghost.enable {
+      services.oci.ghost = removeAttrs (ociForward "ghost") [ "tag" "subnet" "ip" ];
+    })
     (lib.mkIf config.services.oci.homarr.enable { services.oci.homarr = ociForward "homarr"; })
-    # OneUp has `subdomains` in place of the shared `subdomain`
+    # OneUp also has `subdomains` in place of the shared `subdomain`
     (lib.mkIf config.services.oci.oneup.enable {
-      services.oci.oneup = removeAttrs (ociForward "oneup") [ "subdomain" ];
+      services.oci.oneup = removeAttrs (ociForward "oneup") [ "tag" "subdomain" "subnet" "ip" ];
     })
     (lib.mkIf config.services.oci.stirling-pdf.enable { services.oci.stirling-pdf = ociForward "stirling-pdf"; })
 

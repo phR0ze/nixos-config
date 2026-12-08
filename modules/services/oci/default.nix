@@ -10,10 +10,10 @@
 { ... }:
 {
   imports = [
-    ./ghost.nix
+    ./ghost
     ./homarr.nix
     ./newt.nix
-    ./oneup.nix
+    ./oneup
     ./pangolin
     ./portainer.nix
     ./stirling-pdf.nix

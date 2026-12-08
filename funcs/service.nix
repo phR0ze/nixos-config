@@ -20,6 +20,11 @@ let
   # "veth-stirling-p" - modules/virtualization/podman.nix asserts they stay unique.
   #-------------------------------------------------------------------------------------------------
   contVeth = container: builtins.substring 0 15 "veth-${container}";
+
+  # First subordinate uid/gid of a `rootlessUser`: one 65536 block per uid above NixOS's automatic
+  # ranges, which end below 1.91e9 (`allocSubUid` in nixpkgs' update-users-groups.pl). Only valid
+  # for uids 2000-3999 (`rootlessAssert`), keeping the block below 2^31.
+  subIdStart = uid: 2000000000 + (uid - 2000) * 65536;
 in {
   # Exposed for modules that need the bridge name e.g. for nftables `iifname` rules
   inherit contBridge contVeth;
@@ -55,6 +60,82 @@ in {
     message = "services.${svc} with caddy requires 'domains', normally forwarded from 'host.network.domains'";
   };
 
+  # `extraOptions` for the hardening fields modules/types/service.nix declares (`capDropAll`,
+  # `noNewPrivileges`, `readOnlyRootfs`), so every module gets the same flags from one place.
+  # A read-only rootfs also drops podman's default `--read-only-tmpfs` mounts: /run and /var/tmp
+  # would be writable *and* executable, and /dev/shm stays read-only. The only scratch space is a
+  # noexec/nosuid/nodev /tmp, so a dropped binary can't be run from anywhere writable. Data
+  # volumes need their own `noexec,nosuid,nodev` mount options for the same guarantee.
+  # - tmpSize: cap for /tmp e.g. "16m"; podman's default is half the host's RAM, though writes
+  #   still count against the container's `--memory`
+  #
+  # Usage: `extraOptions = [ ... ] ++ f.contHardening { inherit cfg; };`
+  #-------------------------------------------------------------------------------------------------
+  contHardening = { cfg, tmpSize ? null }:
+    lib.optionals cfg.capDropAll [ "--cap-drop=ALL" ]
+    ++ lib.optionals cfg.noNewPrivileges [ "--security-opt=no-new-privileges" ]
+    ++ lib.optionals cfg.readOnlyRootfs [
+      "--read-only" "--read-only-tmpfs=false"
+      "--tmpfs=/tmp:rw,noexec,nosuid,nodev${lib.optionalString (tmpSize != null) ",size=${tmpSize}"}"
+    ];
+
+  # `networking.nftables.tables.<name>` confining the outbound connections of the given users. It
+  # matches by socket owner on the output hook, so it covers a native service running as its own
+  # user, or rootless podman's pasta (whose container traffic leaves as host sockets of the user
+  # and its subordinate ids), and still holds after an escape from either since the process keeps
+  # those ids. Replies to inbound connections (e.g. Caddy's requests) always get through; new
+  # connections must be in `allow` or, with `internet`, to a public address. Everything else is
+  # rejected so dials fail at once instead of timing out. Unix sockets aren't covered.
+  # - uids: uids or "start-end" ranges, e.g. `[ cfg.uid ]`; pin them (see `uidGuard`)
+  # - allow: nft statements accepted first, e.g. `[ "ip daddr 127.0.0.53 udp dport 53 accept" ]`
+  # - internet: also allow any address outside the private/LAN/loopback/link-local ranges
+  #
+  # Usage: `networking.nftables.tables."vaultwarden-egress" = f.userEgress { uids = [ 2006 ]; };`
+  # Debug: `sudo nft list table inet <name>`
+  #-------------------------------------------------------------------------------------------------
+  userEgress = { uids, allow ? [ ], internet ? false }: let
+    # Nothing private: LAN, the host itself, container networks, CGNAT, link-local, multicast
+    public = [
+      "ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } jump deny"
+      "ip6 daddr { ::/127, ::ffff:0:0/96, fc00::/7, fe80::/10, ff00::/8 } jump deny"
+      "accept"
+    ];
+  in {
+    family = "inet";
+    content = ''
+      chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid { ${lib.concatMapStringsSep ", " toString uids} } jump egress
+      }
+
+      chain egress {
+        ${lib.concatStringsSep "\n  " ([ "ct state established,related accept" ] ++ allow
+          ++ (if internet then public else [ "jump deny" ]))}
+      }
+
+      chain deny {
+        meta l4proto tcp reject with tcp reset
+        reject with icmpx admin-prohibited
+      }
+    '';
+  };
+
+  # `ExecStartPre` entry refusing to start a unit whose user doesn't have its pinned uid. NixOS
+  # never changes an existing user's uid (update-users-groups.pl keeps the old one with only a
+  # warning), so pinning one for an already-deployed service would leave a uid-keyed `userEgress`
+  # rule matching nothing. This fails closed instead: renumber with `usermod -u`/`groupmod -g`.
+  #
+  # Usage: `systemd.services.vaultwarden.serviceConfig.ExecStartPre = [ (f.uidGuard "vaultwarden" 2006) ];`
+  #-------------------------------------------------------------------------------------------------
+  uidGuard = user: uid: "+${pkgs.writeShellScript "uid-guard-${user}" ''
+    actual=$(${pkgs.coreutils}/bin/id -u ${user})
+    if [ "$actual" != ${toString uid} ]; then
+      echo "${user} has uid $actual, not its pinned ${toString uid}; its egress rule wouldn't match." >&2
+      echo "Renumber it: usermod -u ${toString uid} ${user} && groupmod -g ${toString uid} ${user}" >&2
+      exit 1
+    fi
+  ''}";
+
   # Assertions every `services.oci.<name>` module shares, covering the fields declared by
   # modules/types/service.nix that have no safe default and so must be supplied by the host.
   #
@@ -78,8 +159,11 @@ in {
   in [
     (req "name" (cfg.name != null && cfg.name != ""))
     (req "port" (cfg.port > 0))
+  # A rootless service (OneUp) drops `subnet`/`ip` from its options: it has no podman network
+  ] ++ lib.optionals (cfg ? subnet) [
     (req "subnet" (cfg.subnet != null && cfg.subnet != ""))
     (req "ip" (cfg.ip != null && cfg.ip != ""))
+  ] ++ [
     (req "user.name" (cfg.user != null && cfg.user.name != null && cfg.user.name != ""))
     (req "user.group" (cfg.user != null && cfg.user.group != null && cfg.user.group != ""))
     (req "user.uid" (cfg.user != null && cfg.user.uid != null && cfg.user.uid > 0))
@@ -99,6 +183,29 @@ in {
     # Assign the app user space to use, defaults to 0700 permission
     home = "/var/lib/${user.name}";
     createHome = true;
+  };
+
+  # Extra `users.users.<name>` attrs for an app user that runs its containers under its own
+  # rootless podman (`podman.user`): lingering, for the /run/user/<uid> dir podman needs, and a
+  # pinned subordinate uid/gid block (`subIdStart`) so `userEgress` can name it, see `rootlessUids`
+  # Usage: `users.users.${cfg.user.name} = f.createUser cfg.user // f.rootlessUser cfg.user;`
+  rootlessUser = user: let start = subIdStart user.uid; in {
+    linger = true;
+    autoSubUidGidRange = false;
+    subUidRanges = [ { startUid = start; count = 65536; } ];
+    subGidRanges = [ { startGid = start; count = 65536; } ];
+  };
+
+  # `userEgress` uids of a `rootlessUser`: the user itself, which owns rootless podman's pasta
+  # sockets, plus its subordinate ids, which a container escape could also land as
+  rootlessUids = user: let start = subIdStart user.uid; in
+    [ user.uid "${toString start}-${toString (start + 65535)}" ];
+
+  # Assertion keeping a `rootlessUser`'s subordinate ids clear of the automatic ranges and < 2^31
+  # Usage: `assertions = [ (f.rootlessAssert "oci.oneup" cfg) ];`
+  rootlessAssert = name: cfg: {
+    assertion = cfg.user.uid >= 2000 && cfg.user.uid < 4000;
+    message = "services.${name}: 'user.uid' must be in 2000-3999, its subordinate ids are derived from it";
   };
 
   # Create a group for a containerized application to use. This is useful for setting the permissions 
@@ -166,18 +273,18 @@ in {
   # that service such as the dependency on the podman network it is to use.
   # - name: name of the podman-SUFFIX to use
   # - deps: an optional argument that when given are additional dependency services
+  # - rootless: the container runs under its own user's podman (`podman.user`) on pasta, so there's
+  #   no `podman-network-<name>` to wait for and its user's /run/user dir must stay reachable
   #-------------------------------------------------------------------------------------------------
-  extendContService = { name, deps ? null }: {
+  extendContService = { name, deps ? null, rootless ? false }: {
 
     # Don't start this container unless the required services start
-    requires = [
-      "podman-network-${name}.service"
-    ] ++ lib.optionals (deps != null) (map (x: "podman-${name}-${x}.service") deps);
+    requires = lib.optional (!rootless) "podman-network-${name}.service"
+      ++ lib.optionals (deps != null) (map (x: "podman-${name}-${x}.service") deps);
 
     # Only start this container after these services
-    after = [
-      "podman-network-${name}.service"
-    ] ++ lib.optionals (deps != null) (map (x: "podman-${name}-${x}.service") deps);
+    after = lib.optional (!rootless) "podman-network-${name}.service"
+      ++ lib.optionals (deps != null) (map (x: "podman-${name}-${x}.service") deps);
 
     serviceConfig = {
       Restart = lib.mkForce "always";
@@ -214,7 +321,8 @@ in {
       # before hitting that as a third live outage rather than after.
       LockPersonality = true;
       RestrictRealtime = true;
-      ProtectHome = true;
+      # Not for rootless: it also hides /run/user, which holds the user's podman runtime state
+      ProtectHome = !rootless;
       PrivateTmp = true;
       # "full" (not "strict") — read-only /usr, /boot, /etc, but leaves /var and /run writable.
       # "strict" would also lock down /var, breaking podman's own state dir

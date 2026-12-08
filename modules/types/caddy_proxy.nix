@@ -43,6 +43,17 @@
       '';
     };
 
+    forwardClientIp = lib.mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Send the backend an `X-Forwarded-For` holding only the client IP Caddy resolved through
+        `trustedProxies`, instead of the chain with the last hop (e.g. Newt) appended. For backends
+        that key on the last address, such as OneUp's `TRUST_PROXY` rate limits, which would
+        otherwise see every Pangolin client as Newt.
+      '';
+    };
+
     tlsSkipVerify = lib.mkOption {
       type = types.bool;
       default = false;

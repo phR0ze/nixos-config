@@ -8,18 +8,27 @@
 # editor/admin app, and built-in memberships with email sign-up, paid subscriptions and newsletters.
 #
 # ### Deployment Details
-# Two containers on one isolated podman network `<name>` (`subnet`), neither touching the host's
-# shared postgres:
-# - `<name>-db`: MySQL 8 at `hostInSubnet subnet 3` - the only production database Ghost supports
-#   (no MariaDB/Postgres; SQLite is dev-only). Not published, only Ghost can reach it. Pinned by
-#   `dbTag` to the major Ghost's own compose tests against, and tuned for a small footprint.
-# - `<name>`: Ghost at `ip`, published on `127.0.0.1:<port>` behind Caddy.
-# Both run as the `user.uid` app user with every capability dropped - neither image needs root
-# when started with `--user` against data dirs it already owns.
+# Two containers run rootless under the `<name>` user's own podman (`podman.user`), so a container
+# escape lands as that unprivileged user rather than root. Neither touches the host's shared
+# postgres:
+# - `<name>-db`: MySQL 8 - the only production database Ghost supports (no MariaDB/Postgres;
+#   SQLite is dev-only). Pinned in package.nix to the major Ghost's own compose tests against,
+#   and tuned for a small footprint. It owns the pair's network namespace (pasta, no podman network),
+#   so it also publishes Ghost's port, on `127.0.0.1:<port>` behind Caddy.
+# - `<name>`: Ghost, joining the DB's network and user namespaces (`--network`/`--userns`
+#   `container:<name>-db`, a pod without the infra container), so it reaches MySQL on
+#   127.0.0.1:3306 and nothing outside the pair can.
+# Both run as `user.uid` inside with every capability dropped - neither image needs root when
+# started with `--user` against data dirs it already owns. `--userns=keep-id` maps that uid to
+# itself, so the data dirs stay owned by `user.uid` on the host.
 #
-# - App data is persisted at /var/lib/$APP/{content,mysql}
+# - App data is persisted at /var/lib/$APP/{content,mysql}; the images live in the user's own
+#   store under /var/lib/$APP/.local/share/containers: `sudo -u ghost podman images`
 # - Get status with: sudo systemctl status podman-ghost podman-ghost-db
 # - Logs go to stdout, so: journalctl -u podman-ghost
+# - The DB owning the namespace ties their lifecycles: restarting `podman-ghost-db` restarts Ghost
+#   too, and its pre-start removes a leftover Ghost container (`rm --depend`) so a crashed DB can
+#   come back, Ghost's own `Restart=always` following it. Ghost restarts on its own freely.
 #
 # ### Deployment notes
 # 1. Ghost redirects every request to its one canonical `url`, so the usual `<app>` + `<app>-vpn`
@@ -43,16 +52,27 @@
 # 5. Not wired up: Ghost 6's Network (ActivityPub) needs the proxy to route `/.ghost/activitypub/*`
 #    and `/.well-known/{webfinger,nodeinfo}` to an ActivityPub service, and Traffic Analytics needs
 #    Tinybird. Neither is configured, so leave Network off under Settings in the admin app.
+# 6. Moving from the earlier rootful deployment needs no data migration (same uid, same dirs). The
+#    old images stay in root's store until removed: `sudo podman rmi ghost mysql`
 #
 # ### Hardening
-# - Containers: non-root `--user`, `--cap-drop=ALL`, `no-new-privileges`, read-only rootfs (only
-#   the data volumes and tmpfs scratch dirs are writable) and memory/pids caps, so a runaway upload
-#   or compromise can't starve the host's other services. `readOnlyRootfs = false` backs it out.
-# - Egress (`<name>-egress` nftables table, the same shape as Newt's): MySQL may dial nothing at
-#   all. Ghost may reach MySQL, aardvark-dns, Caddy on the gateway (its own URLs, pinned there with
-#   `--add-host`) and the public internet (SMTP, oEmbed/bookmark previews, updates) but no
-#   private/LAN range - an editor pasting a LAN URL into a bookmark card can't turn Ghost's
-#   link-preview fetcher into an SSRF probe of the homelab.
+# - Containers: rootless, non-root `--user`, `--cap-drop=ALL`, `no-new-privileges`, read-only
+#   rootfs and memory/pids caps, so a runaway upload or compromise can't starve the host's other
+#   services. The only writable paths, the data volumes and tmpfs scratch dirs, are
+#   noexec/nosuid/nodev, so a dropped binary can't run. `readOnlyRootfs = false` backs out the
+#   read-only rootfs.
+# - Egress (`<name>-egress`, `f.userEgress`): pasta turns the pair's connections into host sockets
+#   owned by the `<name>` user, so the table matches by socket owner (`user.uid` and its
+#   subordinate ids), which still holds after an escape. Allowed: DNS to the host's resolver (via
+#   pasta's forwarder), Caddy on host loopback port 443 (Ghost's own URLs, pinned there with
+#   `--add-host` through pasta's `--map-host-loopback`) and the public internet (SMTP,
+#   oEmbed/bookmark previews, updates). Never any other host address, nor a private/LAN range - an
+#   editor pasting a LAN URL into a bookmark card can't turn Ghost's link-preview fetcher into an
+#   SSRF probe of the homelab. MySQL shares Ghost's sockets, so it's held to the same rules rather
+#   than none, but nothing outside the pair can reach it.
+# - Images: pinned by tag, digest and hash in package.nix (which has the update steps), fetched by
+#   Nix and `podman load`ed from the store at start. Nothing is pulled at runtime
+#   (`pull = "never"`), so a tag can't silently change underneath. Every host runs the same pins.
 # - Privacy: no Explore "phone home" (it reports the site URL, theme and post counts), no Gravatar
 #   lookups (hashed staff/member emails) and no Ping-O-Matic pings on publish. The update check
 #   stays on - it sends only the Ghost version and surfaces security notices in the admin.
@@ -79,8 +99,8 @@
 # 1. Stop Ghost, leaving the DB running
 #    sudo systemctl stop podman-ghost
 #
-# 2. Load the dump into the DB
-#    sudo podman exec -i ghost-db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' < <backupDir>/ghost/ghost.sql
+# 2. Load the dump into the DB, through the `ghost` user's podman
+#    cd / && sudo -u ghost podman exec -i ghost-db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' < <backupDir>/ghost/ghost.sql
 #
 # 3. Restore the content and reset ownership to the app user (`user.uid`)
 #    sudo rsync -rlt --delete <backupDir>/ghost/content/ /var/lib/ghost/content/
@@ -93,49 +113,41 @@
 #  curl -sI https://<subdomain>.<zone>                      # 200
 #  curl -sI https://<subdomain>.<zone>/ghost/               # 301 -> <adminSubdomain>
 #  curl -s https://<adminSubdomain>.<zone>/ghost/api/admin/site/
+#  sudo nft list table inet ghost-egress                    # blocked dials fail at once
 # --------------------------------------------------------------------------------------------------
 { config, lib, pkgs, f, ... }: with lib.types;
 let
   cfg = config.services.oci.ghost;
-  image = "docker.io/library/ghost";
-  dbImage = "docker.io/library/mysql";
+  images = pkgs.callPackage ./package.nix { };   # See "Images" under "Hardening"
   dbName = "${cfg.name}-db";
-  dbIp = f.hostInSubnet cfg.subnet 3;
+  podman = "${config.virtualisation.podman.package}/bin/podman";
   defaultUrl = sub: if !cfg.caddy || cfg.domains == [ ] || sub == null then null
     else "https://${sub}.${lib.head cfg.domains}";
 
-  gateway = f.hostInSubnet cfg.subnet 1;
+  # Address pasta maps to the host's loopback, where Caddy listens. Podman's own pasta defaults
+  # hold .1 (DNS forwarder) and .2 (host.containers.internal, the host's LAN address)
+  hostLoopback = "169.254.1.3";
 
-  # Ghost's own hostnames, pinned to the gateway so its requests to itself (e.g. a bookmark card
+  # Ghost's own hostnames, pinned to `hostLoopback` so its requests to itself (e.g. a bookmark card
   # of one of its own posts) reach Caddy there instead of the LAN IP egress rejects
   selfHosts = lib.optionals cfg.caddy (map (u: lib.head (lib.splitString "/" (lib.removePrefix "https://" u)))
     (lib.filter (u: u != null && lib.hasPrefix "https://" u) [ cfg.url cfg.adminUrl ]));
 
-  # Shared by both containers: rootless inside, no capabilities, see service.nix's hardening fields.
-  # A read-only rootfs gets a /tmp tmpfs for upload staging and MySQL's temp tables
-  hardening = lib.optionals cfg.capDropAll [ "--cap-drop=ALL" ]
-    ++ lib.optionals cfg.noNewPrivileges [ "--security-opt=no-new-privileges" ]
-    ++ lib.optionals cfg.readOnlyRootfs [ "--read-only" "--tmpfs=/tmp" ]
-    ++ [ "--pids-limit=512" ];
+  # Shared by both containers: no capabilities, read-only rootfs with a noexec /tmp for upload
+  # staging and MySQL's temp tables, see service.nix's hardening fields
+  hardening = f.contHardening { inherit cfg; } ++ [ "--pids-limit=512" ];
+  volumeOpts = "rw,noexec,nosuid,nodev";
 in
 {
-  options.services.oci.ghost = (import ../../types/service.nix {
+  # Rootless on pasta, so no podman network `subnet`/`ip`; images and tags come from package.nix
+  options.services.oci.ghost = (removeAttrs (import ../../../types/service.nix {
     inherit lib; defaults = {
       name = "ghost"; caddy = true; subdomain = "blog";
       # Both images skip their root -> gosu drop when started with `--user`, so need no capability,
       # and only write to their data volumes plus the tmpfs scratch dirs added for them
       capDropAll = true; noNewPrivileges = true; readOnlyRootfs = true;
     };
-  }) // {
-    dbTag = lib.mkOption {
-      description = ''
-        MySQL image tag - an explicit version, never 'latest'. Track the major upstream's
-        ghost-docker compose pins rather than the newest MySQL; a major bump needs a dump/restore.
-      '';
-      type = types.str;
-      example = "8.0.46";
-    };
-
+  }) [ "tag" "subnet" "ip" ]) // {
     adminSubdomain = lib.mkOption {
       description = ''
         Subdomain the admin app (`/ghost`) is served at - Ghost's `admin__url`. Kept separate from
@@ -212,9 +224,12 @@ in
     (lib.mkIf cfg.enable {
       # Have services.native.alerts check Ghost for new upstream releases. MySQL publishes no
       # GitHub releases to compare against, and its pin follows upstream's compose anyway
-      services.native.alerts.imageUpdates.images.${cfg.name} = { tag = cfg.tag; repo = "TryGhost/Ghost"; inherit image; };
+      services.native.alerts.imageUpdates.images.${cfg.name} = {
+        inherit (images.ghost) tag; repo = "TryGhost/Ghost"; image = images.ghost.name;
+      };
 
       assertions = f.ociAsserts cfg ++ [
+        (f.rootlessAssert "oci.ghost" cfg)
         { assertion = cfg.sopsFile != null;
           message = "services.oci.ghost requires 'sopsFile', normally forwarded from 'host.sopsFile'"; }
         { assertion = cfg.url != null;
@@ -228,7 +243,7 @@ in
       ];
 
       virtualization.podman.enable = true;
-      users.users.${cfg.user.name} = f.createUser cfg.user;
+      users.users.${cfg.user.name} = f.createUser cfg.user // f.rootlessUser cfg.user;
       users.groups.${cfg.user.group} = f.createGroup cfg.user;
 
       # Create persistent directories for application
@@ -242,10 +257,12 @@ in
 
       # Decrypted at activation to sops-nix's default path (normally /run/secrets/rendered/<name>),
       # never touching the Nix store. Split per container so the DB never sees the SMTP creds.
-      # Both are only read at container start, hence the restarts.
+      # Both are only read at container start, hence the restarts. Owned by the app user, whose
+      # podman reads them as the rootless units' `User=`
       secret.templates = lib.mkIf (cfg.sopsFile != null) {
         "${dbName}" = {
           filemode = "0400";
+          user = cfg.user.name;
           content = ''
             MYSQL_PASSWORD=${config.secret.ref."ghost/dbPassword"}
           '';
@@ -254,6 +271,7 @@ in
         };
         "${cfg.name}" = {
           filemode = "0400";
+          user = cfg.user.name;
           content = ''
             database__connection__password=${config.secret.ref."ghost/dbPassword"}
           '' + lib.optionalString cfg.mail.enable ''
@@ -270,16 +288,22 @@ in
         };
       };
 
-      # MySQL, reachable only on the service's own podman network
+      # MySQL, which owns the pair's network namespace, see "Deployment Details"
       # - MYSQL_RANDOM_ROOT_PASSWORD: nothing here needs root; the `ghost` user owns its database
       # - Tuned down from the ~450 MB a default 8.0 idles at: a blog's working set is tiny
+      # - Ghost's port and its --add-host entries live here: a container joining another's network
+      #   namespace can have neither
       virtualisation.oci-containers.containers."${dbName}" = {
         user = "${toString cfg.user.uid}:${toString cfg.user.gid}";
-        image = "${dbImage}:${cfg.dbTag}";
+        inherit (images.mysql) image;
+        imageFile = images.mysql.file;
+        pull = "never";
         autoStart = true;
+        podman.user = cfg.user.name;
         hostname = dbName;
-        networks = [ (f.contNetwork cfg.name dbName) ];  # Isolated network, named veth
-        volumes = [ "/var/lib/${cfg.name}/mysql:/var/lib/mysql:rw" ];
+        # Loopback-only when fronted by Caddy, otherwise published on the LAN
+        ports = [ "${lib.optionalString cfg.caddy "127.0.0.1:"}${toString cfg.port}:2368" ];
+        volumes = [ "/var/lib/${cfg.name}/mysql:/var/lib/mysql:${volumeOpts}" ];
         environment = {
           "MYSQL_RANDOM_ROOT_PASSWORD" = "yes";
           "MYSQL_DATABASE" = "ghost";
@@ -292,26 +316,31 @@ in
           "--max-connections=30"
         ];
         # Socket and pid file live in /var/run/mysqld, the one rootfs path mysqld writes to
-        extraOptions = [ "--ip=${dbIp}" "--memory=768m" ] ++ hardening
-          ++ lib.optionals cfg.readOnlyRootfs [ "--tmpfs=/var/run/mysqld" ];
+        extraOptions = [
+          "--userns=keep-id"
+          "--network=pasta${lib.optionalString (selfHosts != [ ]) ":--map-host-loopback,${hostLoopback}"}"
+          "--memory=768m"
+        ] ++ hardening
+          ++ lib.optionals cfg.readOnlyRootfs [ "--tmpfs=/var/run/mysqld:${volumeOpts}" ]
+          ++ map (h: "--add-host=${h}:${hostLoopback}") selfHosts;
       };
 
       # Generate the "podman-${cfg.name}" service unit for the container
       # Config via Ghost's nconf env overrides, `__` separating nested keys
       virtualisation.oci-containers.containers."${cfg.name}" = {
         user = "${toString cfg.user.uid}:${toString cfg.user.gid}";
-        image = "${image}:${cfg.tag}";
+        inherit (images.ghost) image;
+        imageFile = images.ghost.file;
+        pull = "never";
         autoStart = true;
+        podman.user = cfg.user.name;
         hostname = cfg.name;
-        networks = [ (f.contNetwork cfg.name cfg.name) ];  # Isolated network, named veth
-        # Loopback-only when fronted by Caddy, otherwise published on the LAN
-        ports = [ "${lib.optionalString cfg.caddy "127.0.0.1:"}${toString cfg.port}:2368" ];
-        volumes = [ "/var/lib/${cfg.name}/content:/var/lib/ghost/content:rw" ];
+        volumes = [ "/var/lib/${cfg.name}/content:/var/lib/ghost/content:${volumeOpts}" ];
         environment = {
           "NODE_ENV" = "production";
           "url" = cfg.url;
           "database__client" = "mysql";
-          "database__connection__host" = dbIp;
+          "database__connection__host" = "127.0.0.1";       # the DB's own network namespace
           "database__connection__user" = "ghost";
           "database__connection__database" = "ghost";
           "logging__transports" = ''["stdout"]'';           # journal, not content/logs
@@ -330,61 +359,45 @@ in
         });
         environmentFiles = lib.optionals (cfg.sopsFile != null) [ config.secret.templates.${cfg.name}.path ];
         # Headroom for sharp resizing large image uploads
-        extraOptions = [ "--ip=${cfg.ip}" "--memory=1536m" ] ++ hardening
-          ++ map (h: "--add-host=${h}:${gateway}") selfHosts;
+        extraOptions = [
+          "--userns=container:${dbName}"
+          "--network=container:${dbName}"
+          "--memory=1536m"
+        ] ++ hardening;
       };
 
-      # Create podman network and extend both services to use it. Ghost also requires the DB: on
-      # a fresh data dir MySQL takes a while to initialise and Ghost exits until it answers, which
-      # Restart=always rides out
-      systemd.services."podman-network-${cfg.name}" = f.createContNetwork { name = cfg.name; subnet = cfg.subnet; };
-      systemd.services."podman-${dbName}" = f.extendContService { name = cfg.name; };
-      systemd.services."podman-${cfg.name}" = f.extendContService { name = cfg.name; deps = [ "db" ]; };
+      # Ghost requires the DB: on a fresh data dir MySQL takes a while to initialise and Ghost
+      # exits until it answers, which Restart=always rides out. The DB's pre-start clears a Ghost
+      # container still holding its namespace, which `podman run --replace` can't, see
+      # "Deployment Details"
+      systemd.services."podman-${dbName}" = lib.recursiveUpdate
+        (f.extendContService { name = cfg.name; rootless = true; }) {
+          serviceConfig.ExecStartPre = lib.mkBefore [ "${podman} rm -f --depend --ignore ${dbName}" ];
+        };
+      systemd.services."podman-${cfg.name}" = f.extendContService { name = cfg.name; deps = [ "db" ]; rootless = true; };
 
       networking.firewall.allowedTCPPorts = lib.optional (!cfg.caddy) cfg.port;
 
-      # See "Hardening" above. Hooks prerouting at mangle priority like Newt's, before netavark's
-      # DNAT, so it judges the address actually dialed. Replies to Caddy's inbound connections
-      # are `established`; br_netfilter also puts Ghost -> MySQL on the bridge through here
-      networking.nftables.tables."${cfg.name}-egress" = {
-        family = "inet";
-        content = ''
-          chain prerouting {
-            type filter hook prerouting priority mangle; policy accept;
-            iifname "${f.contBridge cfg.name}" jump egress
-          }
-
-          chain egress {
-            meta nfproto != ipv4 drop
-            ct state established,related accept
-
-            # Ghost -> MySQL, and Caddy (its own URLs) and aardvark-dns on the bridge gateway
-            ip saddr ${cfg.ip} ip daddr ${dbIp} tcp dport 3306 accept
-            ip saddr ${cfg.ip} ip daddr ${gateway} tcp dport 443 accept
-            ip saddr ${cfg.ip} ip daddr ${gateway} meta l4proto { tcp, udp } th dport 53 accept
-
-            # Nothing else private: LAN, host, other container networks, CGNAT, link-local
-            ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
-                       172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } jump deny
-
-            # Ghost -> public internet: SMTP, oEmbed/bookmark previews, update check
-            ip saddr ${cfg.ip} accept
-
-            # MySQL, or anything else on the bridge
-            jump deny
-          }
-
-          # Reject so blocked dials fail fast instead of stalling on a timeout
-          chain deny {
-            meta l4proto tcp reject with tcp reset
-            reject with icmpx admin-prohibited
-          }
-        '';
+      # See "Hardening" above
+      networking.nftables.tables."${cfg.name}-egress" = f.userEgress {
+        uids = f.rootlessUids cfg.user;
+        internet = true;
+        allow = [
+          # pasta's DNS forwarder -> the host's resolver
+          "fib daddr type local meta l4proto { tcp, udp } th dport 53 accept"
+        ] ++ lib.optionals (selfHosts != [ ]) [
+          # Caddy, for Ghost's own URLs via `hostLoopback`
+          "ip daddr 127.0.0.1 tcp dport 443 accept"
+        ] ++ [
+          # Nothing else on the host, including a public address `internet` would let through
+          "fib daddr type local jump deny"
+        ];
       };
     })
 
     # Nightly online snapshot: a consistent InnoDB dump plus the content dir, nothing stopped
-    # - Runs as root to exec into the DB container; rsync -a keeps the app user's ownership
+    # - Runs as root for the backup share, exec'ing into the DB through the app user's podman;
+    #   rsync -a keeps the app user's ownership
     # - The dump is written beside the last one and only replaces it once complete
     # - No wantedBy on the service itself so it never fires at boot
     (lib.mkIf (cfg.enable && cfg.backupDir != null) (let
@@ -406,7 +419,7 @@ in
 
       systemd.services."backup-${cfg.name}" = {
         description = "Backup Ghost database and content";
-        path = [ pkgs.rsync config.virtualisation.podman.package ];
+        path = [ pkgs.rsync pkgs.util-linux ];
         serviceConfig.Type = "oneshot";
         # --no-tablespaces: the non-root `ghost` user lacks the PROCESS privilege it would need
         # The tmpfiles rule alone isn't enough: it can run before a network backup share is
@@ -417,7 +430,8 @@ in
         script = ''
           set -euo pipefail
           mkdir -p ${backupDir}
-          podman exec ${dbName} sh -c \
+          runuser -u ${cfg.user.name} -- env HOME=${dataDir} XDG_RUNTIME_DIR=/run/user/${toString cfg.user.uid} \
+            ${podman} exec ${dbName} sh -c \
             'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump -u"$MYSQL_USER" --single-transaction --no-tablespaces "$MYSQL_DATABASE"' \
             > ${backupDir}/ghost.sql.tmp
           mv ${backupDir}/ghost.sql.tmp ${backupDir}/ghost.sql

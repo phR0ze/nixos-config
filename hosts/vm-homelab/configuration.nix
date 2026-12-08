@@ -41,13 +41,13 @@
     #   enable = true; port = 8081; user.uid = 2001; tag = "3.1.0";
     # };
     # services.oci.oneup = {
-    #   enable = true; port = 8082; user.uid = 2002; tag = "latest";
+    #   enable = true; port = 8082; user.uid = 2002;
     # };
     services.oci.ghost = {
-      enable = true; port = 8083; user.uid = 2003; tag = "6.75.0"; dbTag = "8.0.46";
+      enable = true; port = 8083; user.uid = 2003;
     };
     # services.native.vaultwarden = {
-    #   enable = true; port = 8222; subdomains = [ "vault" "vault-vpn" ];
+    #   enable = true; port = 8222; uid = 2006; subdomains = [ "vault" "vault-vpn" ];
     # };
     # services.native.immich = {
     #   enable = true; port = 2283; subdomains = [ "immich" "immich-vpn" ];

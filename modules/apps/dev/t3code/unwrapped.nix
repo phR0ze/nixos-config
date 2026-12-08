@@ -73,6 +73,7 @@ stdenv.mkDerivation (
     # Ctrl+Shift+N by default.nix's `keybindings`)
     # Local: Ctrl+Q reaches a focused terminal's program (e.g. Vim) instead of quitting the app
     # Local: the project icon file picker browses any folder on the project's machine
+    # Local: `@../`, `@/` and `@~/` in the composer browse and link paths outside the project
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-right-panel-switch.patch
@@ -86,6 +87,7 @@ stdenv.mkDerivation (
       ./patches/0010-feat-thread-jump-working.patch
       ./patches/0011-fix-terminal-ctrl-q-passthrough.patch
       ./patches/0012-feat-project-icon-browse-any-folder.patch
+      ./patches/0013-feat-composer-mention-paths-outside-project.patch
     ];
 
     postPatch = ''

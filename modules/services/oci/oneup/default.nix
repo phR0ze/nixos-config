@@ -5,7 +5,41 @@
 # Flutter application for tracking points
 #
 # ### Deployment Features
+# The reference for hardening a `services.oci.*` service, written up as guidelines in tech-docs
+# `homelab/security/container_hardening/README.md`.
 # - Get status with: `systemctl status podman-oneup`
+# - Rootless: the `oneup` user's own podman runs it (`podman.user`, lingering for its /run/user dir),
+#   so a container escape lands as that unprivileged user rather than root. `keep-id` maps the
+#   image's user (65532) onto it, so the data dir stays owned by `user.uid` on the host. Its images
+#   live in `/var/lib/oneup/.local/share/containers`: `sudo -u oneup podman images`
+# - Networking is pasta with no podman network: the only way in is the published port, on loopback
+#   when fronted by Caddy, so nothing but local processes can reach 8080
+# - Read-only rootfs without podman's default exec-able /run and /var/tmp tmpfs; the only writable
+#   paths, a 16 MiB /tmp and the data dir, are noexec/nosuid/nodev, so dropped binaries can't run
+# - Capped at 256 MiB (two concurrent Argon2 hashes of 64 MiB fit) and 128 pids
+#
+# ### Image pinning
+# The image is pinned by digest and hash in package.nix (which has the update steps), fetched by Nix
+# and `podman load`ed from the store at start. Nothing is pulled at runtime (`pull = "never"`), so
+# the container can't silently change under the same tag. Every host runs the same pin.
+# `services.native.alerts.imageUpdates` reports when the tag moves to a new digest on ghcr.io.
+#
+# ### Client addresses
+# Behind Caddy, `TRUST_PROXY` rate limits by the last `X-Forwarded-For` address. Caddy resolves the
+# client through its `trustedProxies` (each Newt instance) and sends only that address
+# (`forwardClientIp`), so Pangolin clients get their own budgets instead of all sharing Newt's.
+# That's only safe because 8080 is reachable from Caddy alone (see above).
+#
+# ### Egress containment
+# OneUp makes no outbound connections and its image comes from the Nix store, so a break-in gets
+# no command-and-control or exfiltration path, nor a foothold on the LAN. Rootless podman's pasta
+# turns the container's connections into host sockets owned by the `oneup` user, so the
+# `oneup-egress` nftables table matches by socket owner: `user.uid` and its subordinate ids. That holds even after a container escape, since an escaped process runs as
+# those ids too (short of a kernel exploit to root). The subordinate ids are pinned above NixOS's
+# automatic ranges (`f.rootlessUser`) so the rule can name them. Every new outbound connection
+# is rejected, DNS included; only replies to inbound ones (Caddy's requests) get through.
+# - Debug: `sudo nft list table inet oneup-egress`; a blocked dial fails at once (TCP reset or
+#   ICMP admin-prohibited) rather than timing out
 #
 # ### Device pairing
 # `authRequired` is on by default, so unpaired clients get nothing but the health check, setup,
@@ -52,10 +86,13 @@
 { config, lib, pkgs, f, ... }: with lib.types;
 let
   cfg = config.services.oci.oneup;
+
+  image = pkgs.callPackage ./package.nix { };   # See "Image pinning"
 in
 {
-  # `subdomains` (below) replaces the shared single `subdomain`
-  options.services.oci.oneup = (removeAttrs (import ../../types/service.nix {
+  # `subdomains` (below) replaces the shared single `subdomain`; rootless on pasta, so no
+  # podman network `subnet`/`ip`; the image and tag come from package.nix
+  options.services.oci.oneup = (removeAttrs (import ../../../types/service.nix {
     inherit lib;
     defaults = {
       name = "oneup";
@@ -64,7 +101,7 @@ in
       noNewPrivileges = true;
       readOnlyRootfs = true;
     };
-  }) [ "subdomain" ]) // {
+  }) [ "tag" "subdomain" "subnet" "ip" ]) // {
     subdomains = lib.mkOption {
       description = ''
         Subdomains OneUp is served at when `caddy` is enabled - every entry gets its own hostname
@@ -116,10 +153,23 @@ in
         { assertion = cfg.caddy -> cfg.subdomains != [ ];
           message = "services.oci.oneup: 'caddy' requires at least one 'subdomains' entry";
         }
+        { assertion = config.networking.nftables.enable;
+          message = "services.oci.oneup requires networking.nftables.enable — its egress containment is nftables-only";
+        }
+        (f.rootlessAssert "oci.oneup" cfg)
       ];
 
       virtualization.podman.enable = true;
-      users.users.${cfg.user.name} = f.createUser cfg.user;
+
+      # Have services.native.alerts report new builds of the pinned tag, see "Image pinning"
+      services.native.alerts.imageUpdates.images.${cfg.name} = {
+        inherit (image) tag digest;
+        repo = "phR0ze/oneup";
+        image = image.name;
+      };
+      # keep-id maps the container's other ids into its subordinate range, pinned rather than
+      # automatic so the egress rule can name it
+      users.users.${cfg.user.name} = f.createUser cfg.user // f.rootlessUser cfg.user;
       users.groups.${cfg.user.group} = f.createGroup cfg.user;
 
       # Create persistent directories for application
@@ -130,31 +180,37 @@ in
         "d /var/lib/${cfg.name}/data 0750 ${toString cfg.user.uid} ${toString cfg.user.gid} -"
       ];
 
-      # Generate the "podman-${cfg.name}" service unit for the container
+      # Generate the "podman-${cfg.name}" service unit for the container, see "Deployment Features"
       virtualisation.oci-containers.containers."${cfg.name}" = {
         hostname = "${cfg.name}";
-        user = "${toString cfg.user.uid}:${toString cfg.user.gid}";
-        image = "ghcr.io/phr0ze/${cfg.name}:${cfg.tag}";
+        inherit (image) image;
+        imageFile = image.file;
+        pull = "never";
         autoStart = true;
-        networks = [ (f.contNetwork cfg.name cfg.name) ];  # Isolated network, named veth
+        podman.user = cfg.user.name;
         # Loopback-only when fronted by Caddy, otherwise published on the LAN
         ports = [ "${lib.optionalString cfg.caddy "127.0.0.1:"}${toString cfg.port}:8080" ];
-        volumes = [ "/var/lib/${cfg.name}/data:/app/data:rw" ];
+        volumes = [ "/var/lib/${cfg.name}/data:/app/data:rw,noexec,nosuid,nodev" ];
         environment = {
           "PORT" = "8080";
           "AUTH_REQUIRED" = lib.boolToString cfg.authRequired;
+          # Only Caddy can reach it then, see "Client addresses"
+          "TRUST_PROXY" = lib.boolToString cfg.caddy;
         };
-        extraOptions = [ "--ip=${cfg.ip}" ]
-          ++ lib.optionals cfg.capDropAll [ "--cap-drop=ALL" ]
-          ++ lib.optionals cfg.noNewPrivileges [ "--security-opt=no-new-privileges" ]
-          ++ lib.optionals cfg.readOnlyRootfs [ "--read-only" "--tmpfs=/tmp" ];
+        # 65532 is the image's own user (the distroless "nonroot" ID)
+        extraOptions = [
+          "--userns=keep-id:uid=65532,gid=65532"
+          "--memory=256m"
+          "--pids-limit=128"
+        ] ++ f.contHardening { inherit cfg; tmpSize = "16m"; };
       };
 
-      # Create podmane network and extend service to use it
-      systemd.services."podman-network-${cfg.name}" = f.createContNetwork { name = cfg.name; subnet = cfg.subnet; };
-      systemd.services."podman-${cfg.name}" = f.extendContService { name = cfg.name; };
+      systemd.services."podman-${cfg.name}" = f.extendContService { name = cfg.name; rootless = true; };
 
       networking.firewall.allowedTCPPorts = lib.optional (!cfg.caddy) cfg.port;
+
+      # See "Egress containment" above
+      networking.nftables.tables."${cfg.name}-egress" = f.userEgress { uids = f.rootlessUids cfg.user; };
     }
 
     # Nightly stop -> rsync -> start snapshot of the data dir
@@ -205,12 +261,13 @@ in
 
     # Contribute a proxy entry on each zone it's served on (see `whichDomains`) rather than
     # requiring it be listed separately in the machine's configuration.nix
+    # - forwardClientIp: see "Client addresses" above
     # - noStore: the Flutter assets carry a 1980 `Last-Modified` and no ETag, which browsers cache
     #   for years and can't revalidate, so updates never showed up on other machines
     (lib.mkIf cfg.caddy {
       services.native.caddy.enable = lib.mkDefault true;
       services.native.caddy.domains = f.caddyProxies cfg
-        (map (sub: { subdomain = sub; inherit (cfg) port; noStore = true; }) cfg.subdomains);
+        (map (sub: { subdomain = sub; inherit (cfg) port; noStore = true; forwardClientIp = true; }) cfg.subdomains);
       assertions = [ (f.caddyDomainsAssert "oci.${cfg.name}" cfg) ];
     })
   ]);

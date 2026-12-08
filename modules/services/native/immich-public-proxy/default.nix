@@ -10,9 +10,12 @@
 #
 # ### Deployment notes
 # 1. Wraps upstream's `services.immich-public-proxy` with the v4 package from ./package.nix
-#    (nixpkgs still ships 3.x). It runs as a sandboxed `DynamicUser` that may only talk to
-#    loopback (`IPAddressAllow = localhost`). It reaches Immich at `immichUrl`, forwarded as
-#    `http://127.0.0.1:<port>` when `services.native.immich` runs on the same host.
+#    (nixpkgs still ships 3.x). It runs sandboxed as a static `ipp` user with a pinned `uid`
+#    rather than upstream's `DynamicUser`, so the `immich-public-proxy-egress` nftables table
+#    (`f.userEgress`, the same rule as OneUp's) can confine it by socket owner to new connections
+#    to Immich alone: `immichUrl`, forwarded as `http://127.0.0.1:<port>` when
+#    `services.native.immich` runs on the same host. No DNS, LAN, internet or other local
+#    services. systemd's `IPAddressAllow = localhost` stays as a second, per-unit layer.
 # 2. Caddy serves it at `<subdomain>.<zone>` on the zones picked by `whichDomains`. Through
 #    Pangolin it's a public resource **without SSO**, since visitors have no account:
 #    `photos: { sso: false }` in the Newt instance's `pangolin.resources`
@@ -29,10 +32,15 @@
 # ### Verify
 #  systemctl status immich-public-proxy
 #  curl -sf http://127.0.0.1:<port>/share/healthcheck   # 200 once Immich answers
+#  sudo nft list table inet immich-public-proxy-egress
 # --------------------------------------------------------------------------------------------------
 { config, lib, pkgs, f, ... }: with lib.types;
 let
   cfg = config.services.native.immich-public-proxy;
+
+  # [ address port ] of a loopback IPv4 `immichUrl`, the only destination egress allows
+  immich = if cfg.immichUrl == null then null
+    else builtins.match "http://(127\\.[0-9]+\\.[0-9]+\\.[0-9]+):([0-9]+)/?" cfg.immichUrl;
 in
 {
   options = {
@@ -44,6 +52,13 @@ in
         type = types.nullOr types.port;
         default = null;
         description = "Loopback port the proxy listens on, behind Caddy.";
+      };
+
+      uid = lib.mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        example = 2007;
+        description = "Pinned uid (and gid) of the `ipp` user, which its egress rule matches (note 1).";
       };
 
       subdomain = lib.mkOption {
@@ -58,7 +73,8 @@ in
         example = "http://127.0.0.1:2283";
         description = ''
           Loopback URL of the Immich server. Forwarded by `modules/default.nix` when
-          `services.native.immich` runs on this host. Only loopback is reachable (see note 1).
+          `services.native.immich` runs on this host. Must be `http://127.x.x.x:<port>`, the only
+          destination its egress rule allows (see note 1).
         '';
       };
 
@@ -81,6 +97,12 @@ in
         message = "services.native.immich-public-proxy requires 'port' to be set"; }
       { assertion = cfg.immichUrl != null;
         message = "services.native.immich-public-proxy requires 'immichUrl', forwarded automatically when services.native.immich is enabled on this host"; }
+      { assertion = cfg.immichUrl != null -> immich != null;
+        message = "services.native.immich-public-proxy 'immichUrl' must be http://127.x.x.x:<port> — its egress rule allows only that address and port"; }
+      { assertion = cfg.uid != null;
+        message = "services.native.immich-public-proxy requires 'uid', the pinned uid its egress rule matches"; }
+      { assertion = config.networking.nftables.enable;
+        message = "services.native.immich-public-proxy requires networking.nftables.enable — its egress containment is nftables-only"; }
       { assertion = cfg.publicUrl != null;
         message = "services.native.immich-public-proxy requires 'publicUrl', forwarded automatically from 'host.network.domains'"; }
       (f.caddyDomainsAssert "native.immich-public-proxy" cfg)
@@ -98,12 +120,25 @@ in
     systemd.services.immich-public-proxy = {
       environment.PUBLIC_BASE_URL = cfg.publicUrl;
       serviceConfig = {
+        # A fixed user the egress rule can name (note 1); upstream's User/Group stay `ipp`
+        DynamicUser = lib.mkForce false;
+        ExecStartPre = lib.mkIf (cfg.uid != null) [ (f.uidGuard "ipp" cfg.uid) ];
         # Loopback only: Caddy in, Immich out (note 1)
         IPAddressDeny = "any";
         IPAddressAllow = "localhost";
         ProtectSystem = "strict";
       };
     };
+
+    users.users.ipp = { isSystemUser = true; group = "ipp"; uid = cfg.uid; };
+    users.groups.ipp.gid = cfg.uid;
+
+    # Replies to Caddy plus new connections to Immich only (note 1)
+    networking.nftables.tables.immich-public-proxy-egress = lib.mkIf (cfg.uid != null && immich != null)
+      (f.userEgress {
+        uids = [ cfg.uid ];
+        allow = [ "ip daddr ${lib.elemAt immich 0} tcp dport ${lib.elemAt immich 1} accept" ];
+      });
 
     services.native.caddy.enable = lib.mkDefault true;
     services.native.caddy.domains = f.caddyProxies cfg [ { inherit (cfg) subdomain port; } ];

@@ -5,7 +5,8 @@
 # - Configurable alerts for CrowdSec activity
 # - Configurable alerts for missing, failed or stale `backup-<name>` units
 # - Configurable alerts for down/unhealthy podman containers
-# - Configurable alerts for new upstream releases of pinned container images
+# - Configurable alerts for new upstream releases of pinned container images, or new builds of a
+#   floating tag pinned by digest
 # - Configurable alerts for a public IP that no longer matches `host.network.allowList`
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
@@ -63,14 +64,20 @@ let
   # version (`latest`, `lts`) can't be compared against a release, so it's dropped here. A
   # major.minor-only tag (traefik `v3.7`) is republished upstream on every patch, so it's compared
   # at major.minor only - only a new minor/major series is news.
+  versionTag = tag: builtins.match "([^0-9]*)([0-9]+(\\.[0-9]+)*)" tag;
   versionedImages = lib.filterAttrs (_: img: img != null) (lib.mapAttrs (_: img:
-    let m = builtins.match "([^0-9]*)([0-9]+(\\.[0-9]+)*)" img.tag; in
+    let m = versionTag img.tag; in
     if m == null then null else {
       inherit (img) tag repo image;
       prefix = lib.elemAt m 0;
       version = lib.elemAt m 1;
       minorOnly = builtins.length (lib.splitString "." (lib.elemAt m 1)) == 2;
     }) cfg.imageUpdates.images);
+
+  # A floating tag pinned by `digest` has no release to compare, so it's checked for a new build
+  # instead: the tag pointing at a different manifest than the pin
+  digestImages = lib.filterAttrs (_: img: versionTag img.tag == null && img.digest != null)
+    cfg.imageUpdates.images;
 in
 {
   options.services.native.alerts = {
@@ -227,7 +234,8 @@ in
           notes. Each module running pinned images adds its own entries, rather than this being
           listed per host. A tag's non-numeric prefix (`v`, `ee-`) is kept on the reported version
           and a major.minor tag (`v3.7`) is compared at major.minor only; a tag with no version in
-          it (`latest`, `lts`) is skipped. Empty disables the check.
+          it (`latest`, `lts`) is skipped unless `digest` pins it, in which case a new build of the
+          tag is reported instead. Empty disables the check.
         '';
         type = lib.types.attrsOf (lib.types.submodule {
           options = {
@@ -250,6 +258,15 @@ in
               '';
               type = lib.types.str;
               example = "docker.io/crowdsecurity/crowdsec";
+            };
+            digest = lib.mkOption {
+              description = ''
+                Manifest digest a floating `tag` (`latest`) is pinned at. The tag pointing at any
+                other manifest is reported as a new build, since there's no version to compare.
+                Ignored for a versioned tag.
+              '';
+              type = lib.types.nullOr (lib.types.strMatching "sha256:[0-9a-f]{64}");
+              default = null;
             };
           };
         });
@@ -611,7 +628,7 @@ in
       };
     })
 
-    (lib.mkIf (versionedImages != { }) {
+    (lib.mkIf (versionedImages != { } || digestImages != { }) {
       systemd.services.check-image-updates = {
         description = "Push a notification when pinned container images fall behind upstream";
         after = [ "network-online.target" ];
@@ -643,7 +660,27 @@ in
               ${pkgs.skopeo}/bin/skopeo --registries-conf ${pkgs.writeText "registries.conf" ""} \
                 inspect --raw --no-creds --retry-times 2 "docker://$1" >/dev/null 2>&1
             }
+
+            # Digest of the manifest an image reference points at: the sha256 of its raw bytes,
+            # the same digest the reference was pinned by. Piped straight into sha256sum, since
+            # capturing it with $(...) would strip a trailing newline and change the hash
+            digest() {
+              local sum
+              sum=$(${pkgs.skopeo}/bin/skopeo --registries-conf ${pkgs.writeText "registries.conf" ""} \
+                inspect --raw --no-creds --retry-times 2 "docker://$1" | sha256sum) || return 1
+              printf 'sha256:%s' "''${sum%% *}"
+            }
           '' + lib.concatStrings (lib.mapAttrsToList (name: img: ''
+            if new=$(digest ${lib.escapeShellArg "${img.image}:${img.tag}"}); then
+              if [ "$new" != ${lib.escapeShellArg img.digest} ]; then
+                REPORT+=${lib.escapeShellArg "${name}: ${img.tag} has a new build (${img.digest} -> "}"$new)"$'\n'
+              fi
+            else
+              # Keep the last known result rather than flip-flopping the state on a failed fetch
+              old=$(printf '%s\n' "$PREV" | grep -m1 ${lib.escapeShellArg "^${name}: "} || true)
+              [ -n "$old" ] && REPORT+="$old"$'\n'
+            fi
+          '') digestImages) + lib.concatStrings (lib.mapAttrsToList (name: img: ''
             if new=$(latest ${lib.escapeShellArg img.repo}); then
               ${lib.optionalString img.minorOnly ''new=$(printf '%s' "$new" | cut -d. -f1-2)''}
               if [ "$new" = ${lib.escapeShellArg img.version} ]; then

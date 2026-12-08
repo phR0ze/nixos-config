@@ -50,6 +50,10 @@
 #   the project's machine when a path (`/`, `~/`, `../`) is typed or "Browse other folders…" is
 #   picked, listing folders and image files, and saves the pick as an absolute path. Upstream's own
 #   "Open in Files" dialog is local-only (apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx)
+# - patches/0013-feat-composer-mention-paths-outside-project.patch: an `@` mention starting with
+#   `../`, `/` or `~/` browses the project's machine, listing folders to step into and their files,
+#   and links the pick by absolute path. Upstream's search drops the `../` and searches the project
+#   (apps/web/src/components/chat/useComposerFilesystemMentions.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
