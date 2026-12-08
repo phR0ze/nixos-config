@@ -19,10 +19,11 @@
 # - Capped at 256 MiB (two concurrent Argon2 hashes of 64 MiB fit) and 128 pids
 #
 # ### Image pinning
-# The image is pinned by digest and hash in package.nix (which has the update steps), fetched by Nix
-# and `podman load`ed from the store at start. Nothing is pulled at runtime (`pull = "never"`), so
-# the container can't silently change under the same tag. Every host runs the same pin.
-# `services.native.alerts.imageUpdates` reports when the tag moves to a new digest on ghcr.io.
+# The image is pinned by release tag, digest and hash in package.nix (which has the update steps),
+# fetched by Nix and `podman load`ed from the store at start. Nothing is pulled at runtime
+# (`pull = "never"`), so the container can't silently change under the same tag. Every host runs
+# the same pin. `services.native.alerts.imageUpdates` reports a newer GitHub release of
+# `phR0ze/oneup` once its tag is on ghcr.io.
 #
 # ### Client addresses
 # Behind Caddy, `TRUST_PROXY` rate limits by the last `X-Forwarded-For` address. Caddy resolves the
@@ -47,6 +48,13 @@
 # printed in `journalctl -u podman-oneup`; pair the rest from it with a one-time code from
 # `Settings > Devices` (admin password required). If every device gets removed, turn
 # `authRequired` off to pair one again, then back on.
+# - Browsers keep their device token in a `Secure` HttpOnly cookie, so the web app can only pair
+#   over HTTPS (`caddy`); with `caddy` off only the phone apps can pair
+#
+# ### Logging
+# `logLevel` sets `RUST_LOG` here rather than trusting the image's default. At `debug` the server
+# logs every request and response body (user emails included) except those of the endpoints
+# carrying passwords and tokens, so keep it at `info` outside of troubleshooting.
 #
 # ### Backup process
 # - `<backupDir>/oneup` gets a nightly snapshot at `backupTime` of `/var/lib/oneup/data`: the container is
@@ -124,6 +132,15 @@ in
       default = true;
     };
 
+    logLevel = lib.mkOption {
+      description = ''
+        Server log level (`RUST_LOG`). `debug` and `trace` log request and response bodies, see
+        "Logging" above.
+      '';
+      type = types.enum [ "off" "error" "warn" "info" "debug" "trace" ];
+      default = "info";
+    };
+
     backupDir = lib.mkOption {
       description = ''
         Parent directory to snapshot `/var/lib/<name>/data` into nightly, as `<backupDir>/<name>`,
@@ -194,6 +211,7 @@ in
         environment = {
           "PORT" = "8080";
           "AUTH_REQUIRED" = lib.boolToString cfg.authRequired;
+          "RUST_LOG" = cfg.logLevel;    # See "Logging"
           # Only Caddy can reach it then, see "Client addresses"
           "TRUST_PROXY" = lib.boolToString cfg.caddy;
         };
