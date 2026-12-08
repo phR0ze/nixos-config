@@ -28,9 +28,9 @@ in
 {
   ghost = pin {
     name = "docker.io/library/ghost";
-    tag = "6.81.0";
-    digest = "sha256:f28d0e4365f3d3e8993b641f04f01e36e32c454defba15dcda8a530e24f6570d";
-    hash = "sha256-5Djl5jOQrdF97ytUOc85f/7bWA4LZmXkq6HI5xPmcPo=";
+    tag = "6.81.2";
+    digest = "sha256:887997f410d2faed15c941ce4d6bea3c44567aedd705b3b71bd8d39f9070c4ae";
+    hash = "sha256-EDVqox6nbtYeWH2ANloKfDZ2Xd6rftSjGHhaU+izFD8=";
   };
 
   mysql = pin {

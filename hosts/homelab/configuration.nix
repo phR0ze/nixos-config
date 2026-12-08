@@ -40,7 +40,7 @@
     services.native.minecraft.enable = true;
     services.native.nix-cache.host.enable = true;
     services.oci.newt = {
-      enable = true; user.uid = 2005; tag = "1.21.0";
+      enable = true; user.uid = 2005; tag = "1.22.0";
     };
 
     # Caddy fronted services
@@ -50,7 +50,7 @@
       enable = true; subdomains = [ "jellyfin" "jellyfin-vpn" ];
     };
     services.oci.homarr = {
-      enable = true; port = 8080; user.uid = 2000; tag = "v2.15.0";
+      enable = true; port = 8080; user.uid = 2000; tag = "v2.16.0";
     };
     services.oci.stirling-pdf = {
       enable = true; port = 8081; user.uid = 2001; tag = "3.5.0";
