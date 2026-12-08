@@ -7,6 +7,11 @@
 # `imageDigest` and `hash` into `digest` and `hash` below:
 #   nix run nixpkgs#nix-prefetch-docker -- --image-name ghcr.io/phr0ze/oneup --image-tag <version>
 #
+# The image is built with Nix from the same nixpkgs pin as this config, so its layers name the same
+# glibc/libgcc store paths as skopeo's closure. Nix rejects a fixed-output derivation that refers
+# to its inputs, so those references are discarded: the image never uses host store paths, and the
+# hash still pins its contents.
+#
 # Attributes: `name` (registry path), `tag`, `digest`, `image` (`name:tag`) and `file` (the image).
 #---------------------------------------------------------------------------------------------------
 { dockerTools }:
@@ -19,10 +24,13 @@ in
 {
   inherit name tag digest;
   image = "${name}:${tag}";
-  file = dockerTools.pullImage {
+  file = (dockerTools.pullImage {
     imageName = name;
     imageDigest = digest;
     inherit hash;
     finalImageTag = tag;
+  }).overrideAttrs {
+    __structuredAttrs = true;
+    unsafeDiscardReferences.out = true;
   };
 }
