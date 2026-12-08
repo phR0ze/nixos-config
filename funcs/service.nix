@@ -323,7 +323,11 @@ in {
       RestrictRealtime = true;
       # Not for rootless: it also hides /run/user, which holds the user's podman runtime state
       ProtectHome = !rootless;
-      PrivateTmp = true;
+      # Not for rootless: the user's podman pause process (which every later podman call joins)
+      # is spawned in this unit's mount namespace but outlives it in user@<uid>.service. Once the
+      # unit stops, systemd deletes the private /tmp and /var/tmp it still holds, and every
+      # `podman load` after that fails with `mkdir /var/tmp/container_images_*: no such file`
+      PrivateTmp = !rootless;
       # "full" (not "strict") — read-only /usr, /boot, /etc, but leaves /var and /run writable.
       # "strict" would also lock down /var, breaking podman's own state dir
       # (/var/lib/containers) and every service's /var/lib/<name> data dir.
