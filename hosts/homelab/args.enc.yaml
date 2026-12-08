@@ -193,15 +193,21 @@ host:
                             defaultRoles:
                                 - ENC[AES256_GCM,data:XvA0QkHcCVkc6jmWNrZh,iv:ehiuhH6SRT27pS0Ir306Cb41bD3oPpGTnTONFFhwBd0=,tag:oIXWOABbULuAwyw6KJTuCA==,type:str]
                             resources:
-                                immich: {}
+                                immich:
+                                    healthCheck:
+                                        path: ENC[AES256_GCM,data:M8JY/sfqIx1iH4oNnRYm8A==,iv:pNYV61EGMEJzffDFimeKA16bWeCxJD+bSIYxqmVz600=,tag:SSriIMgkkF/HqeVI3ZijLw==,type:str]
                                 immich-vpn:
                                     public: ENC[AES256_GCM,data:CYWEk1E=,iv:5Ss3BtGAU8kORvHszVSTM3TZhc9AzlfwWFvg04b1IK4=,tag:ciN4QEGD1FURyrF59gQ1fQ==,type:bool]
                                     private: ENC[AES256_GCM,data:T1JE+Q==,iv:JV+yQ4Dg+O6TJ5DDvcME8Kip08L0iCGnORtcTgNvO0k=,tag:zlMx2BCnZzK5Pa7H93XNgA==,type:bool]
-                                jellyfin: {}
+                                jellyfin:
+                                    healthCheck:
+                                        path: ENC[AES256_GCM,data:eJfQMOkm9g==,iv:JMh45n+MRYqxkPISKtcdBdqq71R2/XNifWZoEwPNzWk=,tag:XRmYqed0z2MKzOaJBlPwXA==,type:str]
                                 jellyfin-vpn:
                                     public: ENC[AES256_GCM,data:oosm3SI=,iv:mYzonviZ0XUXgpbFXFLxRr3wBNvFutoaonMd9F+NMPE=,tag:ncYJuwcurDaPX69Untvffw==,type:bool]
                                     private: ENC[AES256_GCM,data:b1dNvQ==,iv:SpvcoExUsCuFXrre46sCecy3GPCYXzIbnI2x3a4QtZo=,tag:F3O0Nq6MvvzgvAYOQAULLg==,type:bool]
-                                nextcloud: {}
+                                nextcloud:
+                                    healthCheck:
+                                        path: ENC[AES256_GCM,data:jG2Nx4XvrOG+AXg=,iv:AV+klwAS7UB9Rc+iQ5RfKKOc1hIE65Pq4gg5rkUuoYY=,tag:pPpMvn2JjfLZC2932lQeQA==,type:str]
                                 nextcloud-vpn:
                                     public: ENC[AES256_GCM,data:chlJ00w=,iv:6Xn2TW7DlO5yt7bQCKTR6SOWJpPrOjN0w0zz0MhhpZU=,tag:xs+t+WIQQ0GbEisuy+wwQQ==,type:bool]
                                     private: ENC[AES256_GCM,data:QL3rxQ==,iv:Fgv3YWX3mz97ISu3vz+Uc260sbAa4DlDQNLs2Xpce1A=,tag:UO6KeYxDWrpcCF/3+noKUA==,type:bool]
@@ -213,11 +219,15 @@ host:
                                     private: ENC[AES256_GCM,data:u7xnDQ==,iv:8xAcbCUi9wCKQF/PNrLHDFnj/0Po9CqTJbDD0cv/PPo=,tag:qlsWHZSnxOzIM6nTvFEr0w==,type:bool]
                                 photos:
                                     sso: ENC[AES256_GCM,data:R99CjmI=,iv:jQVo0/m/wfovYufs9UYUs+bZtAUoMaHh1ueF6sDssl4=,tag:hdkRRHJy6NwDqoR0a12MYw==,type:bool]
+                                    healthCheck:
+                                        path: ENC[AES256_GCM,data:rd7pZSU4CamTXF8cNJGyCu4p,iv:PH23ukZN4VyY+5vgo0iqCLu/iY6aqC5qWH7PP/370nc=,tag:rLdlv8FOiP8UFfAELlzKrg==,type:str]
                                 ssh-vpn:
                                     port: ENC[AES256_GCM,data:kAI=,iv:fmM6eT88mYVPMySStaruvuytbNf+alq5KUfMjZ+nT+0=,tag:k3RLQvUTlDmiDzOLAtUY9g==,type:int]
                                     public: ENC[AES256_GCM,data:WbpFFQ4=,iv:aN6TLH81YVxK6epjKwrlD5rmY+ujX5KJdbEPNiijXCI=,tag:RGg2dqJIlXEUE5CHv18XOQ==,type:bool]
                                     private: ENC[AES256_GCM,data:ourqhQ==,iv:IqmSI1LNRisYPUN1PWq65h3+BDoM2KkuLHTlCU7YwK0=,tag:/rL+bXr8jsPYRbYKWc1MfA==,type:bool]
-                                vault: {}
+                                vault:
+                                    healthCheck:
+                                        path: ENC[AES256_GCM,data:gdHC43M3,iv:+XWNlNNrCnJ1xZbtuOLYU5WP7tPbNqzGPOl6IrUwckI=,tag:Pi60OyxxcnkUhQBj78ZgrA==,type:str]
                                 vault-vpn:
                                     public: ENC[AES256_GCM,data:bh/FWtw=,iv:gb1CO15579BmPjekiajsln8pN6eGIcxUsDuNxZGZ5PU=,tag:4HPfzLTdr1EhVt5/fX71Sw==,type:bool]
                                     private: ENC[AES256_GCM,data:Rt/65w==,iv:LlHrm4Pn8IePcDgHV09h2sjAm4KZUIREYz/a051/fkE=,tag:Ktgoa6dhLs9wBfe8WzdEXA==,type:bool]
@@ -249,7 +259,7 @@ sops:
             15E/UYdLPOZ/obszZQVoI4bMn2L71YCx0fhNnxV0e0JQRMQlzjvm9Q==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-12-07T00:47:42Z"
-    mac: ENC[AES256_GCM,data:G9bYZ7OHAbsqxG7DuFQgzoE+NOHF26hJYsnO0mnjGB1fXHbYGrbGbpz5W/hP3LPOO3rZpqglui/spVp8tFCLqE6GD5O3LEESS6AV6ZVOSPHtC32Dbn3FmqGCdkG8gANrI5l4jf3qDXAftdN37rFFaQ+Q0X2a7Svn+BsvDH2b+xA=,iv:r7Mwvw/uZI33XrZS9nZiEGvbH70EogrLZvPAIp/530A=,tag:OVjIvzcvgcpVf7hSUK+VzA==,type:str]
+    lastmodified: "2026-12-08T23:51:47Z"
+    mac: ENC[AES256_GCM,data:uerq5Q+N9oSouWZ2OdZYdhMla3pUe8VcjROT/2lDAmigFdy8AISRGRkrOwyOcSve68XI0pwxBiLQe8mYjrlKCNOJqtKg2cfUeIteQ1Dq4exOaCtjmnSuDFHD8PcLj9Ty3kL4Gz9umO79rkGwlu4vTtMgR3OVSN6OBF88jW/E7Os=,iv:OmclzPQCPYQoLs9xyoNVlBTKP7dtSnxAQm1pvHTBmQ0=,tag:BX01jcOTT5dQnT69bELqaQ==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

@@ -76,7 +76,7 @@
 #               ip: ...
 #               defaultRoles: [ "Member" ]
 #               resources:
-#                 vault: { }                               # public only, default roles
+#                 vault: { healthCheck: { path: /alive } } # public only, default roles
 #                 vault-vpn: { public: false, private: true }
 #                 adguard: { private: true, roles: [ "Admins" ] }  # public + private
 #                 photos: { sso: false }                   # public, no Pangolin login
@@ -88,6 +88,14 @@
 #   gateway (`https://host.containers.internal:443`) with the SNI and Host header set to that same
 #   name. `sso = false` drops the SSO gate entirely, for apps that do their own access control
 #   (immich-public-proxy, whose share links carry their own key and optional password).
+# - Health check (`healthCheck`, on by default for public resources): Newt GETs
+#   `healthCheck.path` (default `/`) on Caddy every 30s with the Host header set to the resource's
+#   name, and reports it to Pangolin: healthy on any 2xx after redirects, unhealthy after 3 misses
+#   in a row. Point the path at the app's own health endpoint where it has one (Vaultwarden
+#   `/alive`, Nextcloud `/status.php`, Immich `/api/server/ping`, immich-public-proxy
+#   `/share/healthcheck`, Jellyfin `/health`). `healthCheck.enable = false` leaves it `unknown`.
+#   Blueprints can't set the probe's TLS server name, so it connects without SNI and gets Caddy's
+#   `default_sni` cert, which Newt accepts unless `ENFORCE_HC_CERT` is set.
 # - Private (`private`): a Host-mode resource keyed `<key>` too, with `host.containers.internal`
 #   (Newt's gateway) as its destination, tcp/`port` only (443, Caddy, by default), no UDP or ICMP,
 #   aliased to that name. The client's SNI reaches Caddy unchanged.
@@ -216,6 +224,24 @@ let
         type = types.bool;
         default = true;
       };
+
+      healthCheck = {
+        enable = lib.mkOption {
+          description = ''
+            Have Newt probe the public resource's target and report healthy or unhealthy to
+            Pangolin (see "Blueprints"). Off leaves its health `unknown`.
+          '';
+          type = types.bool;
+          default = true;
+        };
+
+        path = lib.mkOption {
+          description = "Path probed on Caddy; any 2xx after redirects is healthy";
+          type = types.str;
+          default = "/";
+          example = "/alive";
+        };
+      };
     };
   };
 
@@ -318,6 +344,17 @@ let
     extraPorts = lib.unique (lib.filter (p: p != 443) (lib.mapAttrsToList (_: res: res.port) privateRes));
     rolesOf = res: if res.roles == null then inst.pangolin.defaultRoles else res.roles;
     pangolinName = res: "${res.subdomain}.${inst.pangolin.domain}";
+    # Probes Caddy the way the target reaches it, see "Blueprints" above. `method` is set because
+    # Pangolin sends Newt no HTTP check without one.
+    healthcheckOf = res: {
+      hostname = "host.containers.internal";
+      port = 443;
+      scheme = "https";
+      method = "GET";
+      inherit (res.healthCheck) path;
+      headers = [ { name = "Host"; value = pangolinName res; } ];
+      "unhealthy-threshold" = 3;  # One slow reply doesn't flag it
+    };
     blueprint = (pkgs.formats.yaml { }).generate "${cont}-blueprint.yaml" blueprintData;
     # Content identity, computed at eval time (no IFD) - see "Blueprints" above
     blueprintHash = builtins.hashString "sha256" (builtins.toJSON blueprintData);
@@ -346,7 +383,9 @@ let
         "tls-server-name" = pangolinName res;
         auth = { "sso-enabled" = res.sso; }
           // lib.optionalAttrs res.sso { "sso-roles" = rolesOf res; "sso-users" = res.users; };
-        targets = [ { hostname = "host.containers.internal"; port = 443; method = "https"; } ];
+        # Without `healthcheck` Pangolin turns the target's check off
+        targets = [ ({ hostname = "host.containers.internal"; port = 443; method = "https"; }
+          // lib.optionalAttrs res.healthCheck.enable { healthcheck = healthcheckOf res; }) ];
       }) publicRes;
       # Keyed the same as a public one: Pangolin keeps the two in separate tables
       "private-resources" = lib.mapAttrs (_: res: {
