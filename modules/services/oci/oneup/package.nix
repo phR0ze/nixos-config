@@ -13,8 +13,8 @@
 let
   name = "ghcr.io/phr0ze/oneup";
   tag = "latest";
-  digest = "sha256:814489e6a871cff9acae406f9ed7c41b8e3c61fb3b4e257683171299ec8bebc2";
-  hash = "sha256-TqxySBFb7Z6+fxSg5Y2huRpRfgaAGsXzVIs3nisYIsQ=";
+  digest = "sha256:7b873ff6efe28cb6b5b5340ea3ba82b7341e5f5d744f48b4ce7f16de3319f6a4";
+  hash = "sha256-wpfl0pnnqjeSugBZcsI6U7hDBtkVj5drSj/rEiQBTmQ=";
 in
 {
   inherit name tag digest;
