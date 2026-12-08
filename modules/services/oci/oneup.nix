@@ -7,6 +7,13 @@
 # ### Deployment Features
 # - Get status with: `systemctl status podman-oneup`
 #
+# ### Device pairing
+# `authRequired` is on by default, so unpaired clients get nothing but the health check, setup,
+# login and pairing. On a fresh data dir, first-run setup pairs the first device with the setup key
+# printed in `journalctl -u podman-oneup`; pair the rest from it with a one-time code from
+# `Settings > Devices` (admin password required). If every device gets removed, turn
+# `authRequired` off to pair one again, then back on.
+#
 # ### Backup process
 # - `<backupDir>/oneup` gets a nightly snapshot at `backupTime` of `/var/lib/oneup/data`: the container is
 #   stopped, the data dir rsynced over, then the container restarted. Each run overwrites the last
@@ -70,6 +77,16 @@ in
       example = [ "oneup" "oneup-vpn" ];
     };
 
+    authRequired = lib.mkOption {
+      description = ''
+        Require a paired device for every API call except the health check, login and pairing
+        (`AUTH_REQUIRED`). Turning it off lets anyone who can reach the server read every user and
+        change points and rewards, see "Device pairing" above.
+      '';
+      type = types.bool;
+      default = true;
+    };
+
     backupDir = lib.mkOption {
       description = ''
         Parent directory to snapshot `/var/lib/<name>/data` into nightly, as `<backupDir>/<name>`,
@@ -123,7 +140,10 @@ in
         # Loopback-only when fronted by Caddy, otherwise published on the LAN
         ports = [ "${lib.optionalString cfg.caddy "127.0.0.1:"}${toString cfg.port}:8080" ];
         volumes = [ "/var/lib/${cfg.name}/data:/app/data:rw" ];
-        environment = { "PORT" = "8080"; };
+        environment = {
+          "PORT" = "8080";
+          "AUTH_REQUIRED" = lib.boolToString cfg.authRequired;
+        };
         extraOptions = [ "--ip=${cfg.ip}" ]
           ++ lib.optionals cfg.capDropAll [ "--cap-drop=ALL" ]
           ++ lib.optionals cfg.noNewPrivileges [ "--security-opt=no-new-privileges" ]
