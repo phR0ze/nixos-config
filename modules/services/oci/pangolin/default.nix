@@ -56,7 +56,9 @@
 # - Auth-route rate limit (`rate_limits.auth`) tightened to 120/min from Pangolin's default of
 #   500/min - see `authRateLimitMaxRequests` for why not lower.
 # - Local and basic-WireGuard sites disabled (every site runs Newt), and the integration API pinned
-#   off explicitly rather than relying on its default.
+#   off explicitly rather than relying on its default. `allow_local_site_internal_targets` is
+#   pinned off too: ee-1.28.1 flipped its self-hosted default to on, re-allowing local sites to
+#   target Pangolin's own services (blocked since 1.27.2), should local sites ever be enabled.
 # - One CrowdSec for the whole host: the crowdsec container runs as an agent only
 #   (`DISABLE_LOCAL_API`). It still parses Traefik's logs and serves AppSec, but its alerts go to
 #   the host's LAPI (services.native.crowdsec), and Traefik's bouncer pulls decisions from there
@@ -1181,6 +1183,7 @@ in
             disable_local_sites: ${lib.boolToString cfg.disableLocalSites}
             disable_basic_wireguard_sites: ${lib.boolToString cfg.disableBasicWireguardSites}
             enable_integration_api: false
+            allow_local_site_internal_targets: false
       '';
       secrets.${serverSecretKey}.sopsFile = cfg.sopsFile;
       # configRev below only hashes the *plaintext* configs, so a rotated serverSecret changes

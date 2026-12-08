@@ -306,13 +306,11 @@ in {
       # blocked, it's normal container setup: `crun: sethostname: Operation not permitted` on every
       # single container until this was reverted.
       ProtectClock = true;
-      ProtectKernelLogs = true;
       # NOT ProtectKernelTunables — podman's netavark backend writes per-interface sysctls
       # (net.ipv4.conf.<iface>.route_localnet, arp_notify, etc.) under /proc/sys every time it
       # creates a container's network namespace. Blocking that isn't hardening against a threat
       # the container poses to the host, it's blocking podman's own normal container-network
       # setup — every services.oci.* container failed to start with this enabled
-      ProtectKernelModules = true;
       # NOT RestrictSUIDSGID — unconfirmed, but a real suspect: podman extracts image layers as
       # root and preserves each file's mode bits from the tar, including the setuid/setgid bit on
       # binaries some base images ship (e.g. Debian/Ubuntu-derived images' /usr/bin/sudo, /bin/su).
@@ -321,13 +319,22 @@ in {
       # before hitting that as a third live outage rather than after.
       LockPersonality = true;
       RestrictRealtime = true;
-      # Not for rootless: it also hides /run/user, which holds the user's podman runtime state
-      ProtectHome = !rootless;
-      # Not for rootless: the user's podman pause process (which every later podman call joins)
-      # is spawned in this unit's mount namespace but outlives it in user@<uid>.service. Once the
-      # unit stops, systemd deletes the private /tmp and /var/tmp it still holds, and every
-      # `podman load` after that fails with `mkdir /var/tmp/container_images_*: no such file`
-      PrivateTmp = !rootless;
+
+    # Options that give the unit its own mount namespace. Not for rootless: the user's podman pause
+    # process, which every later podman call for that user joins, is spawned in the first unit's
+    # mount namespace but outlives it in user@<uid>.service, so that unit's sandbox becomes every
+    # container's host view until the pause process dies. Rootless isolation comes from the
+    # unprivileged user and its user namespace instead. Each of these broke rootless starts:
+    # - PrivateTmp: the unit's private /tmp and /var/tmp are deleted when it stops, so every later
+    #   `podman load` fails with `mkdir /var/tmp/container_images_*: no such file or directory`
+    # - ProtectKernelLogs: overmounts /proc/kmsg, and the kernel refuses a fresh procfs in a user
+    #   namespace while any of /proc is hidden (`crun: mount proc to proc: Operation not permitted`)
+    # - ProtectHome: also hides /run/user, which holds the user's podman runtime state
+    } // lib.optionalAttrs (!rootless) {
+      ProtectKernelLogs = true;
+      ProtectKernelModules = true;
+      ProtectHome = true;
+      PrivateTmp = true;
       # "full" (not "strict") — read-only /usr, /boot, /etc, but leaves /var and /run writable.
       # "strict" would also lock down /var, breaking podman's own state dir
       # (/var/lib/containers) and every service's /var/lib/<name> data dir.
