@@ -59,6 +59,12 @@ let
 
   podman = "${config.virtualisation.podman.package}/bin/podman";
 
+  # Users running rootless oci-containers (`podman.user`). Each has its own container store, so
+  # root's `podman ps` never lists their containers and they'd all read as missing
+  rootlessUsers = lib.unique (lib.filter (u: u != "root") (lib.mapAttrsToList
+    (_: c: if c.podman or null != null then c.podman.user else "root")
+    config.virtualisation.oci-containers.containers));
+
   # Split each registered tag into the image-only prefix upstream release names don't carry (`v`,
   # or `ee-` for Pangolin's Enterprise images) and the version proper. A floating tag with no
   # version (`latest`, `lts`) can't be compared against a release, so it's dropped here. A
@@ -577,6 +583,11 @@ in
             # only its health suffix is used - never the uptime, which changes every run and would
             # re-notify
             PS=$(${podman} ps -a --format '{{.Names}}|{{.State}}|{{.Status}}')
+          '' + lib.concatMapStrings (u: let usr = config.users.users.${u}; in ''
+            PS+=$'\n'$(${pkgs.util-linux}/bin/runuser -u ${lib.escapeShellArg u} -- \
+              env HOME=${lib.escapeShellArg usr.home} XDG_RUNTIME_DIR=/run/user/${toString usr.uid} \
+              ${podman} ps -a --format '{{.Names}}|{{.State}}|{{.Status}}')
+          '') rootlessUsers + ''
             PROBLEMS=""
             # Restart counters are only advanced once the report is sent (below), so a restart
             # spotted during a failed push is reported again next run rather than being lost
