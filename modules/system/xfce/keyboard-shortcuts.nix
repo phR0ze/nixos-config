@@ -9,6 +9,10 @@ let
   xfce = config.system.desktop.xfce;
   cfg = xfce.shortcuts;
 
+  # Super+e opens T3 Code where its desktop app is installed, VS Code otherwise
+  t3code = config.apps.dev.t3code;
+  editorCmd = if t3code.enable && t3code.desktop.enable then "t3code-desktop" else "code";
+
   # Shortcuts other modules add through `commands`, one per line at the block's indent. Spliced into
   # an indented line: one at column 0 would stop Nix stripping the XML's indentation, putting
   # whitespace before its `<?xml` declaration.
@@ -65,7 +69,7 @@ let
             <property name="override" type="bool" value="true"/>
             <property name="&lt;Super&gt;t" type="string" value="wezterm"/>
             <property name="&lt;Super&gt;f" type="string" value="thunar"/>
-            <property name="&lt;Super&gt;e" type="string" value="code"/>
+            <property name="&lt;Super&gt;e" type="string" value="${editorCmd}"/>
             <property name="&lt;Super&gt;w" type="string" value="firefox"/>
             ${lib.optionalString config.apps.media.jellyfin.enable ''<property name="&lt;Super&gt;j" type="string" value="jellyfin-desktop"/>''}
             <property name="&lt;Super&gt;o" type="string" value="libreoffice"/>
