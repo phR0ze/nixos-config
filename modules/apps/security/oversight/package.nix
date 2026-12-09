@@ -15,11 +15,11 @@
 #   nix flake prefetch github:phR0ze/oversight/<rev> --json | jq -r .hash
 #---------------------------------------------------------------------------------------------------
 let
-  version = "0.5.0";
-  rev = "fb0b3cd2ec8013bd967bc80312ecfae66fff6532"; # 2026.12.05
+  version = "0.5.1";
+  rev = "b066ca67857335ed83055d413d36ae80dd80445a"; # 2026.12.08
   src = builtins.fetchTarball {
     url = "https://github.com/phR0ze/oversight/archive/${rev}.tar.gz";
-    sha256 = "sha256-qSnpsAYIczqqXsYBIPd6edcV+mVqrLuo0spHC/eZhZ4=";
+    sha256 = "sha256-I8QtU/Goi9cMddPre7Qs2fd+XWkVYNiC0/WwYnPb9xE=";
   };
 in
 {
