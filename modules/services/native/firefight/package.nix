@@ -21,13 +21,13 @@
 , firefightSrc ? null
 }:
 let
-  version = "0.4.4";
+  version = "0.4.5";
 
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "1e43f465ea16bcc721fe92a898dc981b83effd80";
-    hash = "sha256-+u3eJsjb8AboyahJPpQs3C1BEB0toe3SPPz1oTuB6TY=";
+    rev = "b2d1a88f79c53edbf8b4dfa4c1cd712267246d23";
+    hash = "sha256-niCpu8cdUCMED39eRrKfOkymM1QrOQvte/jWF7vV6kc=";
   };
 
   meta = {
