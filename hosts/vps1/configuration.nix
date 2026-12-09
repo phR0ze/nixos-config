@@ -21,12 +21,12 @@
     };
     services.oci.pangolin = {
       enable = true;
-      pangolinTag = "ee-1.28.1";
+      pangolinTag = "ee-1.28.3";
       gerbilTag = "1.6.0";
       traefikTag = "v3.8.1";
       crowdsecTag = "v1.8.2";  # agent only, must not be newer than the host LAPI
       badgerPluginVersion = "v1.8.0";
-      crowdsecPluginVersion = "v1.8.2";
+      crowdsecPluginVersion = "v1.8.4";
       webdavSubdomains = [ "nextcloud" "nextcloud-vpn" ]; # homelab's Nextcloud, see crowdsecAppsecExclusionsText
     };
     apps.security.oversight.enable = true;
