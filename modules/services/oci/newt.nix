@@ -94,8 +94,11 @@
 #   in a row. Point the path at the app's own health endpoint where it has one (Vaultwarden
 #   `/alive`, Nextcloud `/status.php`, Immich `/api/server/ping`, immich-public-proxy
 #   `/share/healthcheck`, Jellyfin `/health`). `healthCheck.enable = false` leaves it `unknown`.
-#   Blueprints can't set the probe's TLS server name, so it connects without SNI and gets Caddy's
-#   `default_sni` cert, which Newt accepts unless `ENFORCE_HC_CERT` is set.
+#   Blueprints can't set the probe's TLS server name (only the dashboard can), and Newt sends the
+#   probe's hostname as SNI - `host.containers.internal` has no cert, so Caddy aborts the handshake
+#   (`tls: internal error`). The probe targets the resource's own name instead, pinned to the
+#   gateway with `--add-host`, so SNI selects the zone's wildcard cert. Pangolin pulls unhealthy
+#   targets out of Traefik (503), so a broken probe takes the resource down, not just its badge.
 # - Private (`private`): a Host-mode resource keyed `<key>` too, with `host.containers.internal`
 #   (Newt's gateway) as its destination, tcp/`port` only (443, Caddy, by default), no UDP or ICMP,
 #   aliased to that name. The client's SNI reaches Caddy unchanged.
@@ -347,7 +350,7 @@ let
     # Probes Caddy the way the target reaches it, see "Blueprints" above. `method` is set because
     # Pangolin sends Newt no HTTP check without one.
     healthcheckOf = res: {
-      hostname = "host.containers.internal";
+      hostname = pangolinName res;  # Pinned to the gateway below, see "Health check" above
       port = 443;
       scheme = "https";
       method = "GET";
@@ -486,6 +489,8 @@ let
       ];
       extraOptions = [
         "--add-host=host.containers.internal:${gateway}"  # Caddy via the gateway
+      ] ++ lib.mapAttrsToList (_: res: "--add-host=${pangolinName res}:${gateway}") # Health probes' SNI
+        (lib.filterAttrs (_: res: res.healthCheck.enable) publicRes) ++ [
         "--add-host=${pangolinHostOf inst}:${toString inst.pangolin.ip}" # Endpoint pinned to the egress rule's IP
         "--ip=${inst.ip}"
         # Report-only tunnel health (default --health-on-failure=none)
