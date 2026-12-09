@@ -211,9 +211,10 @@ in
       };
 
       # - auto_https disable_redirects: keep Caddy off port 80; DNS-01 doesn't need it
-      # - default_sni: Pangolin's HTTPS resources connect without SNI (fosrl/pangolin#207), so
-      #   assume a hostname that selects a wildcard cert (any zone's will do); routing still uses
-      #   the Host header
+      # - default_sni: meant for clients that send no SNI, e.g. a Pangolin target without a TLS
+      #   Server Name (fosrl/pangolin#207), but it doesn't rescue them: Caddy still aborts such a
+      #   handshake (`tls: internal error`, seen with curl to an IP). Clients must send a name Caddy
+      #   has a cert for; Newt's blueprints set one on every target and health probe.
       globalConfig = ''
         auto_https disable_redirects
       '' + lib.optionalString (zones != [ ]) ''

@@ -47,8 +47,9 @@
 # - Target: `https`, `host.containers.internal`, port `443`.
 # - TLS Server Name and Host header set to the resource's own public name. Names stay the same end
 #   to end, so Caddy must serve that subdomain on the Pangolin server's zone (the app's
-#   `whichDomains`, with the zone in `host.network.domains`). Without a TLS Server Name Pangolin's
-#   Traefik connects without SNI (fosrl/pangolin#207) and gets Caddy's `default_sni` cert.
+#   `whichDomains`, with the zone in `host.network.domains`). The TLS Server Name is required:
+#   without it Pangolin's Traefik connects without SNI (fosrl/pangolin#207), and Caddy aborts any
+#   handshake without a name it has a cert for (`tls: internal error`), `default_sni` or not.
 # Blueprints (below) set all of this up.
 # Each instance's container `ip` is added to Caddy's `trustedProxies` (modules/default.nix), so
 # backends see real client IPs from `X-Forwarded-For`.

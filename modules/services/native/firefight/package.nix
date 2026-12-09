@@ -26,8 +26,8 @@ let
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "a1bf94ebc00e389e2486c445f0c5175fd2fd2e6f";
-    hash = "sha256-9/CWfmjPeiWbrRUUYQ+IKypHY1l5lXY3W+msIzA20n0=";
+    rev = "8471e1585445a8e02fb436a30aadecc62783a957";
+    hash = "sha256-8EXzog/CvYYJah2Sisgv/YqIdFFaQ/HoTPX0oj1L7zs=";
   };
 
   meta = {
