@@ -17,9 +17,9 @@
 { dockerTools }:
 let
   name = "ghcr.io/phr0ze/oneup";
-  tag = "0.2.3";
-  digest = "sha256:547c380fd7b3ae29a6966134870cfef00ad9604d26a16e6f49abbce9ee4ca721";
-  hash = "sha256-whzpA58VBRf56jGR1SrdmlWeEfkAFNdPQVnBNUDfYjo=";
+  tag = "0.2.4";
+  digest = "sha256:39dc221c40288532ba2ad6dd12bb14a0b4f12efffc0cc37e028f64da810316da";
+  hash = "sha256-gVp+E0k5S2/UC3i2WpJp1GPrXPiRzVAr84T5uypOqi4=";
 in
 {
   inherit name tag digest;
