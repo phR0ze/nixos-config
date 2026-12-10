@@ -57,6 +57,11 @@
 # - patches/0014-feat-project-list-command.patch: `t3 project list` prints each active project's
 #   id, title and folder by title (`--archived` adds archived ones, `--json` for JSON), the ids and
 #   folders `t3 project remove|rename` take (apps/server/src/cli/project.ts)
+# - patches/0015-feat-worktrees-inside-repository.patch: a relative Settings → Worktrees → Worktree
+#   location such as `.worktrees` puts new worktrees side by side in <repository>/.worktrees/<branch>
+#   (from the main checkout, also when started in a worktree) and adds `/.worktrees/` to the
+#   repository's .git/info/exclude; multi-repository task folders go in <project>/.worktrees/<branch>.
+#   Restore, rollback and cleanup treat them as managed (apps/server/src/worktreesDirectory.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
