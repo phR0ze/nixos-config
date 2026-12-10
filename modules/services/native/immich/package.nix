@@ -48,6 +48,10 @@
 #     so a link is only reachable by its random 50-byte key, and immich-public-proxy also refuses
 #     `/s/<slug>`. Saving an existing slug link requires clearing the field, which removes it. List
 #     them with `sudo -u immich psql immich -c "select id, slug from shared_link where slug is not null"`
+#   - 005-duplicates-path-tooltip: hovering a duplicates-utility row shows its tooltip (the full,
+#     untruncated path on the Path row) instead of the row's label. Upstream added the tooltip in
+#     #31468, then #31269 swapped it back to `title ?? tooltip`, which never reaches it; still
+#     unfixed upstream as of v4.0.0-rc.1 (issue #30925)
 #---------------------------------------------------------------------------------------------------
 { immich, lib, cudaCapabilities ? [ ], immichMl ? immich }:
 let
