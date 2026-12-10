@@ -18,9 +18,8 @@
     host.desktop.xfce.standard = true;
     devices.gpu.nvidia = { enable = true; open = true; };
 
-    apps.games.roblox.enable = true;
-
     services.native.firefight.client.enable = true;
     services.native.smb.enable = true;
+    apps.games.roblox.enable = true;
   };
 }

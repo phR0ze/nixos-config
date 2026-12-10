@@ -1,75 +1,47 @@
 # firefight
 #
 # ### Purpose
-# Deploys firefight, timers that run commands and sounds on a fleet of Linux machines. Each part
-# is enabled on its own, so a host can be the server, a client, or both:
-# - `server`   - firefight-server as a system service, with pre-configured admin token,
-#                enrollment key and declarative timers (assigned to clients in the control deck)
-# - `serverUi` - the control deck app, already pointed at the server with the admin token
-#                (`serverUi.autoStart`, on with `server`, starts it as a user service with the session)
-# - `client`   - firefight-agent as a systemd user service in the graphical session, enrolling
-#                itself with the shared enrollment key so no manual approval is needed
-# - `clientUi` - the client display app, run by the agent for as long as the agent runs (it is
-#                relaunched if it exits and cannot be quit) and living in the system tray (closing
-#                the window hides it, it returns when a timer fires)
+# Timers that run commands and sounds on a fleet of Linux machines. Each part is enabled on its own:
+# - `server`   - firefight-server system service with admin token, enrollment key and declared timers
+# - `serverUi` - the control deck, pointed at the server (on and autostarted with `server`)
+# - `client`   - firefight-agent, self-enrolling with the shared key. By default a root system
+#                service from boot (`client.system`) that runs actions in the session on the screen
+# - `clientUi` - the client display, run by the agent in the session and kept in the system tray
 #
 # ### Secrets
-# Both keys come from this host's sops secrets (`sopsFile`, forwarded from `host.sopsFile` by
-# modules/default.nix) and are installed readable by `wheel`:
+# From this host's sops file (`sopsFile`), readable by `wheel`. Every host shares the same values:
 #   ```yaml
 #   firefight:
-#     adminToken: <random>   # control deck/admin API, e.g. `openssl rand -hex 32`
-#     enrollKey: <random>    # shared by the server and every client, e.g. `openssl rand -hex 32`
+#     adminToken: <random>   # server + control decks, e.g. `openssl rand -hex 32`
+#     enrollKey: <random>    # server + clients
 #   ```
-# The server and every client must share the same `enrollKey`; the server and every control
-# deck the same `adminToken`.
 #
 # ### Example
-#   Server host (`serverUi` comes with `server`, `clientUi` with `client`; set either false to skip):
 #   ```nix
-#   services.native.firefight = {
-#     server.enable = true;
-#     server.timers.lab-closes = {
-#       name = "Lab closes";
-#       duration = 15 * 60;
-#       actions = [
-#         { type = "sound"; sound = "gong"; }
-#         { type = "command"; cmd = "loginctl lock-session"; afterPrevious = true; }
-#       ];
-#     };
-#   };
+#   services.native.firefight.server.enable = true;   # server host
+#   services.native.firefight.client.enable = true;   # client hosts, named by hostname
 #   ```
-#   Then assign timers to clients in the control deck.
-#
-#   Client host (it shows up in the deck as its `client.name`, the hostname by default):
-#   ```nix
-#   services.native.firefight.client.enable = true;
-#   ```
+#   Declare timers in `server.timers`, then assign them to clients in the control deck.
 #
 # ### Server address
-# `client.server` and `serverUi.server` default to this host when the server runs here. Otherwise
-# keep the address out of git in build-time args (root `args.enc.yaml` for the whole fleet, or a
-# host's own); modules/default.nix forwards it to both:
+# Defaults to this host when the server runs here. Otherwise set it in build-time args, which
+# modules/default.nix forwards to `client.server` and `serverUi.server`:
 #   ```yaml
-#   host:
-#     services:
-#       native:
-#         firefight:
-#           server: server-host:7878
+#   host: { services: { native: { firefight: { server: server-host:7878 } } } }
 #   ```
-# Setting `client.server`/`serverUi.server` in a host's configuration.nix also works; if args set
-# it too, use `lib.mkForce` there to override them. Note the address still ends up in the built
-# unit and desktop files on each machine; args only keep it out of the repository.
+#
+# ### Log in and unlock
+# Built-in actions run as root on a system-mode client: `unlock` unlocks every session, and
+# `login` has LightDM autologin `client.login.user` (the admin account by default) once, unless
+# a graphical session is already open on the screen.
 #
 # ### Notes
-# - Declared timers are managed: every server start rewrites them, so edits made in the deck don't
-#   survive a restart, and a timer removed here is deleted (and so unassigned everywhere). Timers
-#   created in the deck are kept. Assignments are only ever made in the deck.
-# - With no `server.timers` set, the server gets the example timers in its default. Declaring any
-#   timer on a host replaces them all, and the server then deletes them.
-# - Traffic is plain HTTP/WebSocket; only run this on a trusted LAN.
-# - The tray needs a panel that hosts StatusNotifierItems (XFCE and KDE do; GNOME needs the
-#   AppIndicator extension).
+# - Declared timers are rewritten on every server start and deleted when removed; timers created
+#   in the deck are kept. Declaring any timer replaces the example defaults.
+# - Plain HTTP/WebSocket; trusted LAN only.
+# - Agents older than 0.5 ignore assignments containing `login` or `unlock`.
+# - Switching a client between user and system mode re-enrolls it; delete the old one in the deck.
+# - The tray needs a StatusNotifierItem host (XFCE, KDE; GNOME needs the AppIndicator extension).
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
@@ -91,8 +63,12 @@ let
   actionType = submodule {
     options = {
       type = lib.mkOption {
-        description = "Play a sound or run a shell command (`sh -c`) on each assigned client";
-        type = enum [ "sound" "command" ];
+        description = ''
+          What each assigned client does: play a sound, run a shell command (`sh -c`), or the
+          built-in `login` (log a user in at the screen, see `client.login`) or `unlock` (unlock
+          every locked session)
+        '';
+        type = enum [ "sound" "command" "login" "unlock" ];
       };
       sound = lib.mkOption {
         description = "Bundled sound (gong, chime, bell) or an absolute path on the client";
@@ -185,9 +161,12 @@ let
         repeat = { type = t.repeat; } // lib.optionalAttrs (t.repeat == "days") { inherit (t) days; };
       };
     actions = map (a: {
-      kind = if a.type == "sound"
-        then { type = "sound"; inherit (a) sound volume; duration_secs = a.duration; }
-        else { type = "command"; inherit (a) cmd; };
+      kind = {
+        sound = { type = "sound"; inherit (a) sound volume; duration_secs = a.duration; };
+        command = { type = "command"; inherit (a) cmd; };
+        login = { type = "login"; };
+        unlock = { type = "unlock"; };
+      }.${a.type};
       mode = if a.afterPrevious then "after_previous" else "parallel";
     }) t.actions;
     focus_on_fire = t.focusOnFire;
@@ -220,6 +199,70 @@ let
   displayArgs = lib.optionals cfg.clientUi.enable ([ "--display" "${firefight.app}/bin/firefight" ]
     ++ lib.optionals cfg.clientUi.startHidden [ "--display-arg" "--start-hidden" ]
     ++ lib.optionals (!cfg.clientUi.tray) [ "--display-arg" "--no-tray" ]);
+
+  agentArgs = [
+    "${firefight.agent}/bin/firefight-agent"
+    "--server" (withPort cfg.client.server)
+    "--name" (lib.escapeShellArg cfg.client.name)
+    "--ui-port" (toString cfg.client.uiPort)
+  ] ++ lib.optionals (cfg.enrollKeySecretRef != null) [
+    "--enroll-key-file" (secretPath cfg.enrollKeySecretRef)
+  ] ++ displayArgs;
+
+  # Timer commands run through `sh -c` and expect the usual system tools; in system mode the
+  # agent also needs `loginctl` to follow the session on the screen
+  agentPath = [ "/run/wrappers" "/run/current-system/sw" ];
+
+  # One-off LightDM autologin for the `login` action, see "Log in and unlock" above. The drop-in
+  # LightDM reads is an empty runtime file except while a login is in progress.
+  loginDropIn = "/run/firefight-login/autologin.conf";
+  autologinConf = user: ''
+    [Seat:*]
+    autologin-user = ${user}
+    autologin-user-timeout = 0
+    autologin-session = ${toString config.services.displayManager.defaultSession}
+  '';
+  loginConf = if cfg.client.login.user != null
+    then pkgs.writeText "firefight-login.conf" (autologinConf cfg.client.login.user)
+    else config.secret.templates."firefight-login".path;
+  loginScript = pkgs.writeShellApplication {
+    name = "firefight-login";
+    runtimeInputs = [ config.systemd.package pkgs.coreutils ];
+    text = ''
+      # A graphical user session on the screen's seat, even one switched away from
+      session_open() {
+        local id
+        while read -r id _; do
+          [ "$(loginctl show-session "$id" -p Seat --value)" = seat0 ] || continue
+          [ "$(loginctl show-session "$id" -p Class --value)" = user ] || continue
+          case "$(loginctl show-session "$id" -p Type --value)" in x11|wayland) ;; *) continue ;; esac
+          [ "$(loginctl show-session "$id" -p State --value)" != closing ] || continue
+          return 0
+        done < <(loginctl list-sessions --no-legend)
+        return 1
+      }
+
+      # Restarting the display manager would end it
+      if session_open; then
+        echo "someone is already logged in" >&2
+        exit 0
+      fi
+
+      # LightDM reads the drop-in when it starts; empty it again whatever happens next
+      trap ': > ${loginDropIn}' EXIT
+      cat ${loginConf} > ${loginDropIn}
+      systemctl restart display-manager.service
+      for _ in $(seq 60); do
+        if session_open; then
+          echo "logged in" >&2
+          exit 0
+        fi
+        sleep 0.5
+      done
+      echo "no session started within 30s of restarting the display manager" >&2
+      exit 1
+    '';
+  };
 
   # Control deck command line, shared by its desktop entry and autostart entry
   deckExec = "${firefight.app}/bin/firefight --mode=server --server=${withPort cfg.serverUi.server}"
@@ -283,42 +326,48 @@ in
           '';
           type = attrsOf timerType;
           default = {
-            logout-warning-40 = {
-              name = "40min logout warning";
-              duration = 40 * 60;
+            login = {
+              name = "Login";
+              duration = 1;
               focusOnFire = false;
-              actions = [ { type = "sound"; sound = "chime"; duration = 5; } ];
+              actions = [ { type = "login"; } ];
             };
-            logout-45 = {
-              name = "45min logout";
-              duration = 45 * 60;
-              focusOnFire = false;
-              actions = [
-                { type = "sound"; sound = "gong"; duration = 5; }
-                { type = "command"; cmd = "loginctl lock-session"; afterPrevious = true; }
-              ];
-            };
-            logout-warning-45 = {
-              name = "45min logout warning";
+            warning = {
+              name = "Warning";
               duration = 45 * 60;
               focusOnFire = false;
               actions = [ { type = "sound"; sound = "chime"; duration = 5; } ];
             };
-            logout-50 = {
-              name = "50min logout";
+            logout = {
+              name = "Logout";
               duration = 50 * 60;
               focusOnFire = false;
               actions = [
-                { type = "sound"; sound = "gong"; duration = 5; }
+                { type = "sound"; sound = "chime"; duration = 5; }
                 { type = "command"; cmd = "loginctl lock-session"; afterPrevious = true; }
               ];
+            };
+            shutdown = {
+              name = "Shutdown";
+              duration = 1;
+              focusOnFire = false;
+              actions = [ { type = "command"; cmd = "sudo poweroff"; } ];
             };
           };
         };
       };
 
       client = {
-        enable = lib.mkEnableOption "Run firefight-agent as a systemd user service";
+        enable = lib.mkEnableOption "Run firefight-agent on this machine";
+
+        system = lib.mkOption {
+          description = ''
+            Run the agent as a root system service from boot that follows the desktop session on
+            the screen, instead of as a user service inside the session. Needed for `login`.
+          '';
+          type = bool;
+          default = true;
+        };
 
         server = lib.mkOption {
           description = "Server address as `host:port`, or `host` for the default port 7878";
@@ -342,9 +391,27 @@ in
         };
 
         autoStart = lib.mkOption {
-          description = "Start the agent with the graphical session";
+          description = "Start the agent at boot (`system`) or with the graphical session";
           type = bool;
           default = true;
+        };
+
+        login = {
+          enable = lib.mkOption {
+            description = "Let the `login` timer action log `login.user` in through LightDM autologin";
+            type = bool;
+            default = cfg.client.system && config.services.xserver.displayManager.lightdm.enable;
+            defaultText = lib.literalExpression "client.system && services.xserver.displayManager.lightdm.enable";
+          };
+
+          user = lib.mkOption {
+            description = ''
+              User the `login` action logs in. `null` logs in the admin account (`system.users.admin`),
+              whose name is only known once sops-nix has decrypted it.
+            '';
+            type = nullOr str;
+            default = null;
+          };
         };
       };
 
@@ -375,8 +442,9 @@ in
       clientUi = {
         enable = lib.mkOption {
           description = ''
-            Have the agent run the client display: it starts with the agent, is relaunched if it
-            exits, and cannot be quit while the agent runs
+            Have the agent run the client display: it starts with the agent (in system mode, when
+            someone logs in, as that user), is relaunched if it exits, and cannot be quit while
+            the agent runs
           '';
           type = bool;
           default = cfg.client.enable;
@@ -467,30 +535,83 @@ in
       ];
 
       environment.systemPackages = [ firefight.agent ];
+    })
 
-      # Runs in the graphical session so sounds and session commands (loginctl lock-session) work.
-      # Its credentials once enrolled live in ~/.config/firefight/agent.toml.
-      systemd.user.services.firefight-agent = {
+    # System mode: root from boot, following the session on the screen. It retries the server
+    # with a backoff, so per this repo's networking rules it doesn't wait for the network.
+    # Credentials once enrolled live in /var/lib/firefight-agent/agent.toml.
+    (lib.mkIf (cfg.client.enable && cfg.client.system) {
+      systemd.services.firefight-agent = {
         description = "firefight agent";
-        after = [ "graphical-session.target" ];
-        partOf = [ "graphical-session.target" ];
-        wantedBy = lib.optional cfg.client.autoStart "graphical-session.target";
-        # Timer commands run through `sh -c` and expect the usual system tools
-        path = [ "/run/wrappers" "/run/current-system/sw" ];
+        after = [ "systemd-logind.service" ];
+        wantedBy = lib.optional cfg.client.autoStart "multi-user.target";
+        path = agentPath;
         serviceConfig = {
-          ExecStart = lib.concatStringsSep " " ([
-            "${firefight.agent}/bin/firefight-agent"
-            "--server" (withPort cfg.client.server)
-            "--name" (lib.escapeShellArg cfg.client.name)
-            "--ui-port" (toString cfg.client.uiPort)
-          ] ++ lib.optionals (cfg.enrollKeySecretRef != null) [
-            "--enroll-key-file" (secretPath cfg.enrollKeySecretRef)
-          ] ++ displayArgs);
+          ExecStart = lib.concatStringsSep " " (agentArgs ++ [ "--system" ]
+            ++ lib.optionals cfg.client.login.enable [ "--login-command" "${lib.getExe loginScript}" ]);
+          StateDirectory = "firefight-agent";
+          StateDirectoryMode = "0700";
           Restart = "on-failure";
           RestartSec = 2;
         };
       };
     })
+
+    # User mode: runs in the graphical session so sounds and session commands (loginctl
+    # lock-session) work. Credentials once enrolled live in ~/.config/firefight/agent.toml.
+    (lib.mkIf (cfg.client.enable && !cfg.client.system) {
+      systemd.user.services.firefight-agent = {
+        description = "firefight agent";
+        after = [ "graphical-session.target" ];
+        partOf = [ "graphical-session.target" ];
+        wantedBy = lib.optional cfg.client.autoStart "graphical-session.target";
+        path = agentPath;
+        serviceConfig = {
+          ExecStart = lib.concatStringsSep " " agentArgs;
+          Restart = "on-failure";
+          RestartSec = 2;
+        };
+      };
+    })
+
+    (lib.mkIf (cfg.client.enable && cfg.client.login.enable) (lib.mkMerge [
+      {
+        assertions = [
+          {
+            assertion = cfg.client.system;
+            message = "services.native.firefight.client.login needs client.system: only a root agent can log a user in";
+          }
+          {
+            assertion = config.services.xserver.displayManager.lightdm.enable;
+            message = "services.native.firefight.client.login logs in through LightDM autologin and needs LightDM";
+          }
+          {
+            assertion = config.services.displayManager.defaultSession != null;
+            message = "services.native.firefight.client.login needs services.displayManager.defaultSession to be set";
+          }
+          {
+            assertion = cfg.client.login.user != null || config.system.users.admin.enable;
+            message = "services.native.firefight.client.login logs in the admin account unless login.user is set, and needs system.users.admin.enable";
+          }
+        ];
+
+        # Always present and empty unless a login is in progress, so LightDM never reads a dangling
+        # drop-in. Root-only: it names the user to log in.
+        systemd.tmpfiles.rules = [
+          "d /run/firefight-login 0700 root root -"
+          "f ${loginDropIn} 0600 root root -"
+        ];
+        environment.etc."lightdm/lightdm.conf.d/60-firefight-login.conf".source = loginDropIn;
+      }
+
+      # The admin account's name is a sops secret, so its drop-in is rendered at activation
+      (lib.mkIf (cfg.client.login.user == null) {
+        secret.templates."firefight-login" = {
+          content = autologinConf config.secret.ref.${config.system.users.admin.userSecretRef};
+          secrets.${config.system.users.admin.userSecretRef}.sopsFile = cfg.sopsFile;
+        };
+      })
+    ]))
 
     (lib.mkIf cfg.serverUi.enable {
       assertions = [
