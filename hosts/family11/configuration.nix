@@ -24,6 +24,7 @@
     apps.media.gen-thumbs.enable = true;
     apps.dev.t3code.enable = true;
     services.native.smb.enable = true;
+    services.native.firefight = { client.enable = true; clientUi.enable = false; };
 
     environment.systemPackages = [
       pkgs.thunderbird

@@ -35,11 +35,15 @@
 # `login` has LightDM autologin `client.login.user` (the admin account by default) once, unless
 # a graphical session is already open on the screen.
 #
+# The deck also has per-client and all-client buttons to log in or out, lock or unlock, and shut
+# down (`systemctl poweroff`, as root on a system-mode client), outside of any timer.
+#
 # ### Notes
 # - Declared timers are rewritten on every server start and deleted when removed; timers created
 #   in the deck are kept. Declaring any timer replaces the example defaults.
 # - Plain HTTP/WebSocket; trusted LAN only.
-# - Agents older than 0.5 ignore assignments containing `login` or `unlock`.
+# - Agents older than 0.5 ignore assignments containing `login` or `unlock`; the deck's client
+#   buttons need 0.6 agents.
 # - Switching a client between user and system mode re-enrolls it; delete the old one in the deck.
 # - The tray needs a StatusNotifierItem host (XFCE, KDE; GNOME needs the AppIndicator extension).
 #---------------------------------------------------------------------------------------------------
