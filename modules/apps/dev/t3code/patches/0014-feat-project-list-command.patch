@@ -1,0 +1,154 @@
+feat(server): `t3 project list` prints projects
+
+`t3 project add|remove|rename` take a project id or folder, but nothing in the CLI printed them.
+`t3 project list` prints each active project's id, title and folder, sorted by title, through the
+running server when there is one (as the other subcommands do) and from the stored state
+otherwise. `--archived` adds archived projects, marked as such, and `--json` prints JSON.
+
+diff --git a/apps/server/src/cli/project.test.ts b/apps/server/src/cli/project.test.ts
+index 6c3469c1..d6eefe9d 100644
+--- a/apps/server/src/cli/project.test.ts
++++ b/apps/server/src/cli/project.test.ts
+@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
+ import { Command } from "effect/cli";
+ import { FetchHttpClient } from "effect/http";
+ import * as TestClock from "effect/testing/TestClock";
++import * as TestConsole from "effect/testing/TestConsole";
+ 
+ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+ import { cli } from "../binCli.ts";
+@@ -39,6 +40,7 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
++import { projectMutationOperation } from "../project/ProjectMutation.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
+ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+@@ -177,6 +179,51 @@ it.effect(
+     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+ );
+ 
++it.effect("lists active projects by title, and archived ones with --archived", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-list-" });
++    const baseDir = NodePath.join(root, "state");
++    const lastLog = TestConsole.logLines.pipe(Effect.map((lines) => String(lines.at(-1))));
++
++    yield* runCli(["project", "list", "--base-dir", baseDir]);
++    assert.equal(yield* lastLog, "No active projects.");
++
++    const beta = NodePath.join(root, "beta");
++    const alpha = NodePath.join(root, "alpha");
++    for (const folder of [beta, alpha]) yield* fs.makeDirectory(folder);
++    yield* runCli(["project", "add", beta, "--title", "beta", "--base-dir", baseDir]);
++    yield* runCli(["project", "add", alpha, "--title", "Alpha", "--base-dir", baseDir]);
++    const ids = new Map(
++      (yield* readProjects(baseDir)).projects.map((project) => [project.title, project.id]),
++    );
++
++    yield* runCli(["project", "list", "--base-dir", baseDir]);
++    assert.equal(
++      yield* lastLog,
++      `${ids.get("Alpha")}  Alpha  ${alpha}\n${ids.get("beta")}  beta   ${beta}`,
++    );
++
++    yield* withProjectService(baseDir, (projects) =>
++      projectMutationOperation(projects, {
++        type: "project.update",
++        commandId: CommandId.make("archive-beta"),
++        projectId: ids.get("beta") as ProjectId,
++        archived: true,
++      }),
++    );
++    yield* runCli(["project", "list", "--json", "--base-dir", baseDir]);
++    assert.deepEqual(JSON.parse(yield* lastLog), [
++      { id: ids.get("Alpha"), title: "Alpha", workspaceRoot: alpha, archived: false },
++    ]);
++    yield* runCli(["project", "list", "--archived", "--base-dir", baseDir]);
++    assert.equal(
++      yield* lastLog,
++      `${ids.get("Alpha")}  Alpha  ${alpha}\n${ids.get("beta")}  beta   ${beta}  (archived)`,
++    );
++  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestConsole.layer))),
++);
++
+ it.effect.each(["snapshot", "mutation"] as const)(
+   "waits for a busy live server's %s response",
+   (slowRequest) =>
+diff --git a/apps/server/src/cli/project.ts b/apps/server/src/cli/project.ts
+index fb11ade0..adc7954a 100644
+--- a/apps/server/src/cli/project.ts
++++ b/apps/server/src/cli/project.ts
+@@ -561,7 +561,69 @@ const projectRenameCommand = Command.make("rename", {
+   ),
+ );
+ 
++// Local: `t3 project list` prints the projects the other subcommands take, by id and folder.
++const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
++
++const projectListCommand = Command.make("list", {
++  ...projectLocationFlags,
++  archived: Flag.Boolean("archived").pipe(
++    Flag.withDescription("Also list archived projects."),
++    Flag.withDefault(false),
++  ),
++  json: Flag.Boolean("json").pipe(
++    Flag.withDescription("Print JSON instead of text."),
++    Flag.withDefault(false),
++  ),
++}).pipe(
++  Command.withDescription("List projects by title."),
++  Command.withHandler((flags) =>
++    // Reads the running server's projects, or the stored ones with no server; it never dispatches.
++    runProjectMutation(flags, ({ snapshot }) => {
++      const projects = snapshot.projects
++        .filter(
++          (project) => project.deletedAt === null && (flags.archived || project.archivedAt == null),
++        )
++        .toSorted(
++          (a, b) =>
++            a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) ||
++            a.workspaceRoot.localeCompare(b.workspaceRoot),
++        );
++      if (flags.json) {
++        return Effect.succeed(
++          encodeJson(
++            projects.map((project) => ({
++              id: project.id,
++              title: project.title,
++              workspaceRoot: project.workspaceRoot,
++              archived: project.archivedAt != null,
++            })),
++          ),
++        );
++      }
++      if (projects.length === 0) {
++        return Effect.succeed(flags.archived ? "No projects." : "No active projects.");
++      }
++      const titleWidth = Math.max(...projects.map((project) => project.title.length));
++      return Effect.succeed(
++        projects
++          .map(
++            (project) =>
++              `${project.id}  ${project.title.padEnd(titleWidth)}  ${project.workspaceRoot}${
++                project.archivedAt == null ? "" : "  (archived)"
++              }`,
++          )
++          .join("\n"),
++      );
++    }),
++  ),
++);
++
+ export const projectCommand = Command.make("project").pipe(
+   Command.withDescription("Manage projects."),
+-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
++  Command.withSubcommands([
++    projectAddCommand,
++    projectListCommand,
++    projectRemoveCommand,
++    projectRenameCommand,
++  ]),
+ );

@@ -54,6 +54,9 @@
 #   `../`, `/` or `~/` browses the project's machine, listing folders to step into and their files,
 #   and links the pick by absolute path. Upstream's search drops the `../` and searches the project
 #   (apps/web/src/components/chat/useComposerFilesystemMentions.ts)
+# - patches/0014-feat-project-list-command.patch: `t3 project list` prints each active project's
+#   id, title and folder by title (`--archived` adds archived ones, `--json` for JSON), the ids and
+#   folders `t3 project remove|rename` take (apps/server/src/cli/project.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
