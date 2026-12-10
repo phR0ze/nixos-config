@@ -342,8 +342,8 @@ in
               focusOnFire = false;
               actions = [ { type = "sound"; sound = "chime"; duration = 5; } ];
             };
-            logout = {
-              name = "Logout";
+            lock = {
+              name = "Lock";
               duration = 50 * 60;
               focusOnFire = false;
               actions = [
