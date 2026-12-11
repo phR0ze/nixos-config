@@ -25,7 +25,6 @@
 
     services.native.smb.enable = true;
     services.native.mullvad.enable = true;
-    services.native.firefight.server.enable = true;
 
     # Key-only SSH: the admin key comes from the root secrets.enc.yaml (users/admin/authorizedKeys).
     # KbdInteractive too, or PAM can still prompt for a password.
@@ -46,6 +45,9 @@
     # Caddy fronted services
     services.native.caddy.enable = true;
     services.native.adguardhome.enable = true;
+    services.native.firefight.server = {
+      enable = true; subdomains = [ "firefight" "firefight-vpn" ];
+    };
     services.native.jellyfin = {
       enable = true; subdomains = [ "jellyfin" "jellyfin-vpn" ];
     };

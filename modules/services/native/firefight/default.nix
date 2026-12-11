@@ -23,12 +23,23 @@
 #   ```
 #   Declare tasks in `server.tasks`, then assign them to clients in the control deck.
 #
+# ### TLS
+# The server itself only speaks plain HTTP/WebSocket. With `server.caddy` (the default) it listens
+# on loopback only and is reached through Caddy's TLS at `https://<subdomain>.<zone>` for each
+# `server.subdomains` entry. Agents and the Linux deck offer X25519MLKEM768 and Caddy picks it. With
+# `server.caddy = false` the port is opened on the LAN instead and the tokens and task commands
+# cross it in clear text. Set `server.openFirewall = true` to have both, e.g. while clients still use
+# the old address.
+#
 # ### Server address
 # Defaults to this host when the server runs here. Otherwise set it in build-time args, which
-# modules/default.nix forwards to `client.server` and `serverUi.server`:
+# modules/default.nix forwards to `client.server` and `serverUi.server` (the args win on the server
+# host too):
 #   ```yaml
-#   host: { services: { native: { firefight: { server: server-host:7878 } } } }
+#   host: { services: { native: { firefight: { server: "https://firefight.example.com" } } } }
 #   ```
+# An agent's credentials belong to one address: changing it re-enrolls the client as a new host
+# with no tasks assigned. Assign them again and delete the old host in the deck.
 #
 # ### Built-in actions
 # Run as root on a system-mode client: `login` has LightDM autologin `client.login.user` (the
@@ -41,13 +52,13 @@
 # ### Notes
 # - Declared tasks are rewritten on every server start and deleted when removed; tasks created
 #   in the deck are kept. Declaring any task replaces the example defaults.
-# - Plain HTTP/WebSocket; trusted LAN only.
+# - `https://` server addresses need 0.9 agents and decks.
 # - Agents ignore an assignment whose tasks use actions they don't know (`login`/`unlock` need
 #   0.5, `logout`/`lock`/`shutdown` 0.7); the deck's client buttons need 0.6.
 # - Switching a client between user and system mode re-enrolls it; delete the old one in the deck.
 # - The tray needs a StatusNotifierItem host (XFCE, KDE; GNOME needs the AppIndicator extension).
 #---------------------------------------------------------------------------------------------------
-{ config, lib, pkgs, ... }: with lib.types;
+{ config, lib, pkgs, f, ... }: with lib.types;
 let
   cfg = config.services.native.firefight;
   firefight = pkgs.firefight;
@@ -58,7 +69,12 @@ let
   # Same address the agent and the deck use when the server runs on this host
   localServer = if cfg.server.enable then "localhost:${toString cfg.server.port}" else "";
 
-  # Server address with the default port appended when none is given, so a bare `host` works
+  # Only Caddy can reach the server, so other addresses than its URL or loopback are dead
+  behindCaddy = cfg.server.caddy && !cfg.server.openFirewall;
+  reachable = addr: lib.any (p: lib.hasPrefix p addr) [ "https://" "localhost" "127." ];
+
+  # Server address with the default port appended when none is given, so a bare `host` works. URLs
+  # contain a `:` and are left alone.
   defaultPort = 7878;
   withPort = addr: if addr == "" || lib.hasInfix ":" addr then addr else "${addr}:${toString defaultPort}";
 
@@ -299,8 +315,31 @@ in
         default = "firefight/enrollKey";
       };
 
-      server = {
+      # `domains`/`whichDomains`: which Caddy zones it's served on, see modules/types/caddy_domains.nix
+      server = (import ../../../types/caddy_domains.nix { inherit lib; }) // {
         enable = lib.mkEnableOption "Run firefight-server as a system service";
+
+        caddy = lib.mkOption {
+          description = ''
+            Front the server with `services.native.caddy` (enabled by default along with it) at
+            `<subdomain>.<zone>` for each `subdomains` entry (see `whichDomains`). When `false`, the
+            plain HTTP port is opened on the LAN instead.
+          '';
+          type = bool;
+          default = true;
+        };
+
+        subdomains = lib.mkOption {
+          description = ''
+            Subdomains the server is served at when `caddy` is enabled - every entry gets its own
+            hostname matcher on each served zone's wildcard block, all routed to the same backend.
+            List more than one to give it a distinct name for a Pangolin private resource (see
+            "Private resources" in modules/services/oci/newt.nix).
+          '';
+          type = listOf str;
+          default = [ "firefight" ];
+          example = [ "firefight" "firefight-vpn" ];
+        };
 
         port = lib.mkOption {
           description = "Port the server listens on";
@@ -311,13 +350,15 @@ in
         bind = lib.mkOption {
           description = "Address the server listens on";
           type = str;
-          default = "0.0.0.0";
+          default = if behindCaddy then "127.0.0.1" else "0.0.0.0";
+          defaultText = lib.literalExpression ''if caddy && !openFirewall then "127.0.0.1" else "0.0.0.0"'';
         };
 
         openFirewall = lib.mkOption {
-          description = "Open `port` in the firewall for clients and remote control decks";
+          description = "Open the plain HTTP `port` in the firewall for clients and remote control decks";
           type = bool;
-          default = true;
+          default = !cfg.server.caddy;
+          defaultText = lib.literalExpression "!server.caddy";
         };
 
         tasks = lib.mkOption {
@@ -373,11 +414,14 @@ in
         };
 
         server = lib.mkOption {
-          description = "Server address as `host:port`, or `host` for the default port 7878";
+          description = ''
+            Server address as an `https://` URL when it is behind Caddy, else `host:port`, or
+            `host` for the default port 7878
+          '';
           type = str;
           default = localServer;
           defaultText = lib.literalExpression ''"localhost:''${server.port}" when server.enable'';
-          example = "server-host:7878";
+          example = "https://firefight.example.com";
         };
 
         name = lib.mkOption {
@@ -427,11 +471,11 @@ in
         };
 
         server = lib.mkOption {
-          description = "Server address the control deck connects to, as `host:port` (or `host` for port 7878)";
+          description = "Server address the control deck connects to, see `client.server`";
           type = str;
           default = localServer;
           defaultText = lib.literalExpression ''"localhost:''${server.port}" when server.enable'';
-          example = "server-host:7878";
+          example = "https://firefight.example.com";
         };
 
         autoStart = lib.mkOption {
@@ -527,6 +571,29 @@ in
           PrivateTmp = true;
         };
       };
+    })
+
+    # Add a caddy proxy config for DNS subdomain resolution
+    (lib.mkIf (cfg.server.enable && cfg.server.caddy) {
+      services.native.caddy.enable = lib.mkDefault true;
+      services.native.caddy.domains = f.caddyProxies cfg.server
+        (map (sub: { subdomain = sub; inherit (cfg.server) port; }) cfg.server.subdomains);
+      assertions = [
+        (f.caddyDomainsAssert "native.firefight.server" cfg.server)
+        {
+          assertion = cfg.server.subdomains != [ ];
+          message = "services.native.firefight.server with caddy requires at least one 'subdomains' entry";
+        }
+        {
+          assertion = !behindCaddy || ((!cfg.client.enable || reachable cfg.client.server)
+            && (!cfg.serverUi.enable || reachable cfg.serverUi.server));
+          message = ''
+            services.native.firefight.server is only reachable through Caddy, but its clients are given
+            a plain `host:port` address. Set `host.services.native.firefight.server` in the root
+            args.enc.yaml to `https://<subdomain>.<zone>`, or set `server.openFirewall = true`
+          '';
+        }
+      ];
     })
 
     (lib.mkIf cfg.client.enable {

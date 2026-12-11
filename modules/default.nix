@@ -616,8 +616,12 @@ in
       services.native.firefight.sopsFile = cfg.sopsFile;
     })
 
+    (lib.mkIf config.services.native.firefight.server.enable {
+      services.native.firefight.server.domains = cfg.network.domains;
+    })
+
     # The server address agents and control decks connect to, kept out of git in args, e.g.
-    # `host.services.native.firefight.server: "server-host:7878"` in the root args.enc.yaml
+    # `host.services.native.firefight.server: "https://firefight.example.com"` in the root args.enc.yaml
     (lib.mkIf (with config.services.native.firefight; client.enable || serverUi.enable) (
       let arg = f.getSvcFunc "native.firefight" cfg.services;
       in {

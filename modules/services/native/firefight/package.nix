@@ -13,7 +13,8 @@
 # The Flutter app needs Flutter 3.47+ (tray_manager/window_manager), newer than stable nixpkgs, so
 # modules/nixpkgs.nix calls this with nixpkgs-unstable's `flutter`.
 #---------------------------------------------------------------------------------------------------
-{ lib, fetchFromGitHub, rustPlatform, flutter, pkg-config, alsa-lib, libx11, libxi, writeShellScript
+{ lib, fetchFromGitHub, rustPlatform, flutter, pkg-config, alsa-lib, aws-lc, libx11, libxi
+, writeShellScript
 
 # Build from a local checkout instead of the pinned source, see build.nix. Deliberately not named
 # `src`: callPackage fills any argument whose name exists in the package set, and nixpkgs has a
@@ -21,13 +22,13 @@
 , firefightSrc ? null
 }:
 let
-  version = "0.8.0";
+  version = "0.9.0";
 
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "61ec8fd1cb641d4a1060f2bd5c46bb806c0875a3";
-    hash = "sha256-2ONnWUSdKk4osm4tHnggJLX4L649hhvIV6CHgDmwyQ0=";
+    rev = "58c9b744f7c982f1d1461f35ef49d94e5699d7da";
+    hash = "sha256-W5GLIJVo+gaxZhrFpj7V6X9byitP6Mb7KC90OK9PK34=";
   };
 
   meta = {
@@ -40,7 +41,7 @@ let
     pname = crate;
     inherit version;
     src = source;
-    cargoHash = "sha256-IF8HvO7Aq/lNpnOhpP37vm0jdWdG/iWEYdqDyeV9Okw=";
+    cargoHash = "sha256-Phon1H5md+f/GoOxxbqLGFlqk9O4tp5LsquZDqjBTKQ=";
     cargoBuildFlags = [ "-p" crate ];
     # The test suite runs in the firefight repo; the e2e tests need a live loopback server.
     doCheck = false;
@@ -64,7 +65,8 @@ in
 
   agent = rustBin "firefight-agent" {
     nativeBuildInputs = [ pkg-config ];
-    buildInputs = [ alsa-lib ];
+    # aws-lc: TLS to the server; nixpkgs has aws-lc-sys link the packaged one, not its bundled copy
+    buildInputs = [ alsa-lib aws-lc ];
     meta = meta // {
       description = "firefight client agent, runs task actions on this machine";
       mainProgram = "firefight-agent";
