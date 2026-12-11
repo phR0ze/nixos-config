@@ -30,20 +30,20 @@
 #   host: { services: { native: { firefight: { server: server-host:7878 } } } }
 #   ```
 #
-# ### Log in and unlock
-# Built-in actions run as root on a system-mode client: `unlock` unlocks every session, and
-# `login` has LightDM autologin `client.login.user` (the admin account by default) once, unless
-# a graphical session is already open on the screen.
+# ### Built-in actions
+# Run as root on a system-mode client: `login` has LightDM autologin `client.login.user` (the
+# admin account by default) once, unless a graphical session is already open on the screen;
+# `logout` and `lock` act on the session on the screen (skipped if nobody is logged in);
+# `unlock` unlocks every session; `shutdown` runs `systemctl poweroff`.
 #
-# The deck also has per-client and all-client buttons to log in or out, lock or unlock, and shut
-# down (`systemctl poweroff`, as root on a system-mode client), outside of any timer.
+# The deck also has per-client and all-client buttons for the same, outside of any timer.
 #
 # ### Notes
 # - Declared timers are rewritten on every server start and deleted when removed; timers created
 #   in the deck are kept. Declaring any timer replaces the example defaults.
 # - Plain HTTP/WebSocket; trusted LAN only.
-# - Agents older than 0.5 ignore assignments containing `login` or `unlock`; the deck's client
-#   buttons need 0.6 agents.
+# - Agents ignore an assignment whose timers use actions they don't know (`login`/`unlock` need
+#   0.5, `logout`/`lock`/`shutdown` 0.7); the deck's client buttons need 0.6.
 # - Switching a client between user and system mode re-enrolls it; delete the old one in the deck.
 # - The tray needs a StatusNotifierItem host (XFCE, KDE; GNOME needs the AppIndicator extension).
 #---------------------------------------------------------------------------------------------------
@@ -68,11 +68,11 @@ let
     options = {
       type = lib.mkOption {
         description = ''
-          What each assigned client does: play a sound, run a shell command (`sh -c`), or the
-          built-in `login` (log a user in at the screen, see `client.login`) or `unlock` (unlock
-          every locked session)
+          What each assigned client does: play a sound, run a shell command (`sh -c`), or one of
+          the built-ins: `login` (see `client.login`), `logout` or `lock` (the session on the
+          screen), `unlock` (every session) or `shutdown`
         '';
-        type = enum [ "sound" "command" "login" "unlock" ];
+        type = enum [ "sound" "command" "login" "logout" "lock" "unlock" "shutdown" ];
       };
       sound = lib.mkOption {
         description = "Bundled sound (gong, chime, bell) or an absolute path on the client";
@@ -165,12 +165,11 @@ let
         repeat = { type = t.repeat; } // lib.optionalAttrs (t.repeat == "days") { inherit (t) days; };
       };
     actions = map (a: {
+      # Built-ins take no fields
       kind = {
         sound = { type = "sound"; inherit (a) sound volume; duration_secs = a.duration; };
         command = { type = "command"; inherit (a) cmd; };
-        login = { type = "login"; };
-        unlock = { type = "unlock"; };
-      }.${a.type};
+      }.${a.type} or { inherit (a) type; };
       mode = if a.afterPrevious then "after_previous" else "parallel";
     }) t.actions;
     focus_on_fire = t.focusOnFire;
@@ -217,7 +216,7 @@ let
   # agent also needs `loginctl` to follow the session on the screen
   agentPath = [ "/run/wrappers" "/run/current-system/sw" ];
 
-  # One-off LightDM autologin for the `login` action, see "Log in and unlock" above. The drop-in
+  # One-off LightDM autologin for the `login` action, see "Built-in actions" above. The drop-in
   # LightDM reads is an empty runtime file except while a login is in progress.
   loginDropIn = "/run/firefight-login/autologin.conf";
   autologinConf = user: ''
@@ -348,14 +347,14 @@ in
               focusOnFire = false;
               actions = [
                 { type = "sound"; sound = "chime"; duration = 5; }
-                { type = "command"; cmd = "loginctl lock-session"; afterPrevious = true; }
+                { type = "lock"; afterPrevious = true; }
               ];
             };
             shutdown = {
               name = "Shutdown";
               duration = 1;
               focusOnFire = false;
-              actions = [ { type = "command"; cmd = "sudo poweroff"; } ];
+              actions = [ { type = "shutdown"; } ];
             };
           };
         };
