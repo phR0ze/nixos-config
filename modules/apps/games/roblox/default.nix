@@ -1,4 +1,4 @@
-# Roblox via Sober (Flatpak)
+# Roblox via Sober (Flatpak), with optional Roblox Studio via Vinegar (Flatpak, runs under Wine)
 #
 { config, lib, ... }:
 let
@@ -8,6 +8,7 @@ in
   options = {
     apps.games.roblox = {
       enable = lib.mkEnableOption "Install and config roblox";
+      studio = lib.mkEnableOption "Install Roblox Studio via Vinegar";
     };
   };
 
@@ -20,6 +21,9 @@ in
           env.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
         }];
       };
+    })
+    (lib.mkIf (cfg.enable && cfg.studio) {
+      apps.system.flatpak.packages = [{ appId = "org.vinegarhq.Vinegar"; }];
     })
   ];
 }
