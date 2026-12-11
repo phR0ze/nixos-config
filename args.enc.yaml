@@ -18,7 +18,7 @@ host:
     services:
         native:
             firefight:
-                server: ENC[AES256_GCM,data:TPJrkcwj/5X5EkQ=,iv:Gh5YoKyBLo9wfAPu7H0RkCNg0uat9ld9SB8UouwLb5g=,tag:oKHu3AwtFtx37GdcY0npcQ==,type:str]
+                server: ENC[AES256_GCM,data:MnVl1x/gE23d0wY8E+Mqd7lpZF0nbDkQCaoZX/A=,iv:+zRAfcLLjezsSXp22BbEYW3L3O1EeBE7+JC0PRkuCFY=,tag:2dJ/929FyTKXkr7Mt/gKWQ==,type:str]
             nix-cache:
                 client:
                     hostIP: ENC[AES256_GCM,data:4LxlkVSod8Gwhag=,iv:gpvjsEj7U/y+ulCfStCkfVqFDFfBCOgFYDhJosW+wZY=,tag:Pei8cZ+jw0TvFs5ppMfHxA==,type:str]
@@ -37,7 +37,7 @@ sops:
             MheJbzdAFE9sa4Nnze2/p/CY8aVAwDk0B9F9tDYq3T9RHsvVcZNvKw==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-11-10T21:23:07Z"
-    mac: ENC[AES256_GCM,data:H4sAVzrWaFJ4+K2MYLxYt2FmPZTvEdvXo9FWchQMAbZSTix9JJao/W3M5VJtZXSsmfGsXk6qliTBMH0haSDTs3cDTQBFs+l1Zru4593uWrENtLsf/XQpe+s503hB+qUZCv21DPMGHzvQiqShHza0O/9KhL83S8LaVcwgwYwdaFs=,iv:a9CiudEBFLzlPzowqIp15utl1qMR/zP2DnUWzyjEgW0=,tag:I44+NwG9B5WA5Qj2RoeUbA==,type:str]
+    lastmodified: "2026-12-11T20:52:48Z"
+    mac: ENC[AES256_GCM,data:eB9wJJ9OPAFUOrkQXgoyadB4kKZDbCE9KRoRKTXzmRY8/QEcofQie1SUG7WDpy9F0F/vqfydhJBTCyjxxi6/RzP62mha5+bhy7dKJS/Mve7bVGaj6jobFRBfJeBVLD6Wbg0SCspEksxPfJthyhpn40EUnBKc/7BI6mnEUh48Z7Y=,iv:Nh31Cj0akRu+EOu5bclCGhdEnxX36fovKdpKyABRhn8=,tag:AyBVzCyfUYjGfi8kMrcp+Q==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3
