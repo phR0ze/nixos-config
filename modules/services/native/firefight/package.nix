@@ -1,8 +1,8 @@
 # firefight packages
 #
 # Builds the three firefight artifacts from one pinned source, exposed as an attribute set:
-# - `server` - firefight-server, stores timers/clients and drives timer runs
-# - `agent`  - firefight-agent, runs on each client machine and executes the timer actions
+# - `server` - firefight-server, stores tasks/hosts and drives task runs
+# - `agent`  - firefight-agent, runs on each client machine and executes the task actions
 # - `app`    - the Flutter app, both the control deck (`--mode=server`) and client display
 #              (`--mode=client`)
 #
@@ -21,13 +21,13 @@
 , firefightSrc ? null
 }:
 let
-  version = "0.7.0";
+  version = "0.8.0";
 
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "e3d11f0af500a289a0cc54a9d4ab64b3b7065aee";
-    hash = "sha256-IzJF2bEvuzfAVnBzQtqJVDx94IzrNktDCY7ioDj1pU4=";
+    rev = "61ec8fd1cb641d4a1060f2bd5c46bb806c0875a3";
+    hash = "sha256-2ONnWUSdKk4osm4tHnggJLX4L649hhvIV6CHgDmwyQ0=";
   };
 
   meta = {
@@ -40,7 +40,7 @@ let
     pname = crate;
     inherit version;
     src = source;
-    cargoHash = "sha256-CALWCksB22QCR64wPnLJDvauvBFeg3mjz/GI4SAqcLA=";
+    cargoHash = "sha256-IF8HvO7Aq/lNpnOhpP37vm0jdWdG/iWEYdqDyeV9Okw=";
     cargoBuildFlags = [ "-p" crate ];
     # The test suite runs in the firefight repo; the e2e tests need a live loopback server.
     doCheck = false;
@@ -57,7 +57,7 @@ in
 {
   server = rustBin "firefight-server" {
     meta = meta // {
-      description = "firefight timer server";
+      description = "firefight task server";
       mainProgram = "firefight-server";
     };
   };
@@ -66,7 +66,7 @@ in
     nativeBuildInputs = [ pkg-config ];
     buildInputs = [ alsa-lib ];
     meta = meta // {
-      description = "firefight client agent, runs timer actions on this machine";
+      description = "firefight client agent, runs task actions on this machine";
       mainProgram = "firefight-agent";
     };
   };

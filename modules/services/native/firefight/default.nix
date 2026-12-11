@@ -1,8 +1,8 @@
 # firefight
 #
 # ### Purpose
-# Timers that run commands and sounds on a fleet of Linux machines. Each part is enabled on its own:
-# - `server`   - firefight-server system service with admin token, enrollment key and declared timers
+# Tasks that run commands and sounds on a fleet of Linux machines. Each part is enabled on its own:
+# - `server`   - firefight-server system service with admin token, enrollment key and declared tasks
 # - `serverUi` - the control deck, pointed at the server (on and autostarted with `server`)
 # - `client`   - firefight-agent, self-enrolling with the shared key. By default a root system
 #                service from boot (`client.system`) that runs actions in the session on the screen
@@ -21,7 +21,7 @@
 #   services.native.firefight.server.enable = true;   # server host
 #   services.native.firefight.client.enable = true;   # client hosts, named by hostname
 #   ```
-#   Declare timers in `server.timers`, then assign them to clients in the control deck.
+#   Declare tasks in `server.tasks`, then assign them to clients in the control deck.
 #
 # ### Server address
 # Defaults to this host when the server runs here. Otherwise set it in build-time args, which
@@ -36,13 +36,13 @@
 # `logout` and `lock` act on the session on the screen (skipped if nobody is logged in);
 # `unlock` unlocks every session; `shutdown` runs `systemctl poweroff`.
 #
-# The deck also has per-client and all-client buttons for the same, outside of any timer.
+# The deck also has per-client and all-client buttons for the same, outside of any task.
 #
 # ### Notes
-# - Declared timers are rewritten on every server start and deleted when removed; timers created
-#   in the deck are kept. Declaring any timer replaces the example defaults.
+# - Declared tasks are rewritten on every server start and deleted when removed; tasks created
+#   in the deck are kept. Declaring any task replaces the example defaults.
 # - Plain HTTP/WebSocket; trusted LAN only.
-# - Agents ignore an assignment whose timers use actions they don't know (`login`/`unlock` need
+# - Agents ignore an assignment whose tasks use actions they don't know (`login`/`unlock` need
 #   0.5, `logout`/`lock`/`shutdown` 0.7); the deck's client buttons need 0.6.
 # - Switching a client between user and system mode re-enrolls it; delete the old one in the deck.
 # - The tray needs a StatusNotifierItem host (XFCE, KDE; GNOME needs the AppIndicator extension).
@@ -87,7 +87,7 @@ let
       duration = lib.mkOption {
         description = ''
           Repeat the sound for this many seconds, then stop; `null` plays it once. Resetting the
-          timer in the control deck stops it early. The control deck offers 5, 10, 15 and 30.
+          task in the control deck stops it early. The control deck offers 5, 10, 15 and 30.
         '';
         type = nullOr ints.positive;
         default = 5;
@@ -105,10 +105,10 @@ let
     };
   };
 
-  timerType = submodule ({ name, ... }: {
+  taskType = submodule ({ name, ... }: {
     options = {
       name = lib.mkOption {
-        description = "Name shown on the timer's card, defaults to its attribute name (the key)";
+        description = "Name shown on the task's card, defaults to its attribute name (the key)";
         type = str;
         default = name;
       };
@@ -130,7 +130,7 @@ let
         example = "17:30";
       };
       repeat = lib.mkOption {
-        description = "When an `atTime` timer recurs; `days` uses the `days` list";
+        description = "When an `atTime` task recurs; `days` uses the `days` list";
         type = enum [ "once" "daily" "weekdays" "days" ];
         default = "once";
       };
@@ -141,12 +141,12 @@ let
         example = [ "Mon" "Wed" ];
       };
       focusOnFire = lib.mkOption {
-        description = "Bring the client display to the front when the timer fires";
+        description = "Bring the client display to the front when the task fires";
         type = bool;
         default = true;
       };
       actions = lib.mkOption {
-        description = "What each assigned client does when the timer finishes, in order";
+        description = "What each assigned client does when the task finishes, in order";
         type = listOf actionType;
         default = [ ];
       };
@@ -154,7 +154,7 @@ let
   });
 
   # The server's --config JSON, see the firefight README's "Pre-configured deployment"
-  timerJson = key: t: {
+  taskJson = key: t: {
     inherit key;
     inherit (t) name;
     kind = if t.type == "countdown"
@@ -176,27 +176,27 @@ let
   };
 
   serverConfig = pkgs.writeText "firefight-server.json" (builtins.toJSON {
-    timers = lib.mapAttrsToList timerJson cfg.server.timers;
+    tasks = lib.mapAttrsToList taskJson cfg.server.tasks;
   });
 
-  timerAssertions = lib.concatLists (lib.mapAttrsToList (key: t: [
+  taskAssertions = lib.concatLists (lib.mapAttrsToList (key: t: [
     {
       assertion = t.type != "countdown" || t.duration != null;
-      message = "services.native.firefight.server.timers.${key}: countdown timers need `duration`";
+      message = "services.native.firefight.server.tasks.${key}: countdown tasks need `duration`";
     }
     {
       assertion = t.type != "atTime" || t.time != null;
-      message = "services.native.firefight.server.timers.${key}: atTime timers need `time`";
+      message = "services.native.firefight.server.tasks.${key}: atTime tasks need `time`";
     }
     {
       assertion = t.repeat != "days" || t.days != [ ];
-      message = "services.native.firefight.server.timers.${key}: `repeat = \"days\"` needs `days`";
+      message = "services.native.firefight.server.tasks.${key}: `repeat = \"days\"` needs `days`";
     }
     {
       assertion = lib.all (a: a.type != "command" || a.cmd != "") t.actions;
-      message = "services.native.firefight.server.timers.${key}: command actions need `cmd`";
+      message = "services.native.firefight.server.tasks.${key}: command actions need `cmd`";
     }
-  ]) cfg.server.timers);
+  ]) cfg.server.tasks);
 
   # The agent launches the client display itself, adding its mode and agent port
   displayArgs = lib.optionals cfg.clientUi.enable ([ "--display" "${firefight.app}/bin/firefight" ]
@@ -212,7 +212,7 @@ let
     "--enroll-key-file" (secretPath cfg.enrollKeySecretRef)
   ] ++ displayArgs;
 
-  # Timer commands run through `sh -c` and expect the usual system tools; in system mode the
+  # Task commands run through `sh -c` and expect the usual system tools; in system mode the
   # agent also needs `loginctl` to follow the session on the screen
   agentPath = [ "/run/wrappers" "/run/current-system/sw" ];
 
@@ -320,14 +320,14 @@ in
           default = true;
         };
 
-        timers = lib.mkOption {
+        tasks = lib.mkOption {
           description = ''
-            Timers managed by this config, keyed by a stable key the timer id is derived from.
+            Tasks managed by this config, keyed by a stable key the task id is derived from.
             Rewritten on every server start; removing one deletes it. The defaults are examples
-            and only apply while a host declares no timers: declaring any replaces the whole set
-            (and the server then deletes the example timers).
+            and only apply while a host declares no tasks: declaring any replaces the whole set
+            (and the server then deletes the example tasks).
           '';
-          type = attrsOf timerType;
+          type = attrsOf taskType;
           default = {
             login = {
               name = "Login";
@@ -401,7 +401,7 @@ in
 
         login = {
           enable = lib.mkOption {
-            description = "Let the `login` timer action log `login.user` in through LightDM autologin";
+            description = "Let the `login` task action log `login.user` in through LightDM autologin";
             type = bool;
             default = cfg.client.system && config.services.xserver.displayManager.lightdm.enable;
             defaultText = lib.literalExpression "client.system && services.xserver.displayManager.lightdm.enable";
@@ -498,13 +498,13 @@ in
     })
 
     (lib.mkIf cfg.server.enable {
-      assertions = timerAssertions;
+      assertions = taskAssertions;
 
       networking.firewall.allowedTCPPorts = lib.optional cfg.server.openFirewall cfg.server.port;
 
       # Binding needs no network, so per this repo's networking rules it doesn't wait for one
       systemd.services.firefight-server = {
-        description = "firefight timer server";
+        description = "firefight task server";
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           DynamicUser = true;
@@ -629,7 +629,7 @@ in
         (pkgs.makeDesktopItem {
           name = "firefight-deck";
           desktopName = "Firefight Control Deck";
-          comment = "Configure and control firefight timers";
+          comment = "Configure and control firefight tasks";
           exec = deckExec;
           icon = "alarm-symbolic";
           categories = [ "Utility" ];
