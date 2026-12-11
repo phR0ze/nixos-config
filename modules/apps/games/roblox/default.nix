@@ -1,14 +1,32 @@
 # Roblox via Sober (Flatpak), with optional Roblox Studio via Vinegar (Flatpak, runs under Wine)
 #
-{ config, lib, ... }:
+# ### Studio
+# Studio also installs the Rojo toolchain for file-based development:
+# - rojo, wally, selene, stylua, luau-lsp and lune from nixpkgs, run natively; the Rojo plugin
+#   inside Studio reaches `rojo serve` on localhost:34872 since the Vinegar sandbox shares the host
+#   network
+# - The Rojo Studio plugin pinned to the CLI version (see package.nix), copied into Vinegar's Wine
+#   prefix at login once Studio has been launched for the first time
+# - Vinegar gets access to `projectsDir` so Studio can open places built by `rojo build`
+#---------------------------------------------------------------------------------------------------
+{ config, lib, pkgs, ... }:
 let
   cfg = config.apps.games.roblox;
+  rojoPlugin = pkgs.callPackage ./package.nix {};
+
+  # Same PulseAudio socket workaround Sober needs to get sound
+  pulseEnv.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
 in
 {
   options = {
     apps.games.roblox = {
       enable = lib.mkEnableOption "Install and config roblox";
-      studio = lib.mkEnableOption "Install Roblox Studio via Vinegar";
+      studio = lib.mkEnableOption "Install Roblox Studio via Vinegar along with the Rojo toolchain";
+      projectsDir = lib.mkOption {
+        type = lib.types.str;
+        default = "~/Projects/roblox";
+        description = "Home-relative folder for Rojo projects that Studio is granted access to.";
+      };
     };
   };
 
@@ -18,12 +36,48 @@ in
         enable = true;
         packages = [{
           appId = "org.vinegarhq.Sober";
-          env.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
+          env = pulseEnv;
         }];
       };
     })
     (lib.mkIf (cfg.enable && cfg.studio) {
-      apps.system.flatpak.packages = [{ appId = "org.vinegarhq.Vinegar"; }];
+      assertions = [{
+        assertion = lib.hasPrefix "~/" cfg.projectsDir;
+        message = "apps.games.roblox.projectsDir must be home-relative (start with ~/)";
+      }];
+
+      apps.system.flatpak.packages = [{
+        appId = "org.vinegarhq.Vinegar";
+        env = pulseEnv;
+        filesystems = [ cfg.projectsDir ];
+      }];
+
+      environment.systemPackages = with pkgs; [
+        rojo          # Syncs files on disk into Studio and builds place files
+        wally         # Package manager
+        selene        # Linter
+        stylua        # Formatter
+        luau-lsp      # Language server
+        lune          # Standalone Luau runtime for scripts
+      ];
+
+      # Creates the projects folder and installs the pinned Rojo plugin into Vinegar's Studio
+      # prefix. The prefix only exists after Studio's first launch, so until then this skips.
+      systemd.user.services.roblox-rojo-plugin = {
+        description = "Install the Rojo plugin into Roblox Studio";
+        wantedBy = [ "default.target" ];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          mkdir -p "$HOME/${lib.removePrefix "~/" cfg.projectsDir}"
+
+          roblox="$HOME/.var/app/org.vinegarhq.Vinegar/data/vinegar/prefixes/studio/drive_c/users/$USER/AppData/Local/Roblox"
+          if [ ! -d "$roblox" ]; then
+            echo "Studio prefix not created yet, launch Studio once then log in again"
+            exit 0
+          fi
+          install -D -m 644 ${rojoPlugin} "$roblox/Plugins/Rojo.rbxm"
+        '';
+      };
     })
   ];
 }

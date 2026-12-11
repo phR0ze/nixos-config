@@ -48,6 +48,12 @@ in
               default = {};
               description = "Environment variable overrides for the Flatpak app.";
             };
+            filesystems = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [];
+              example = [ "~/Projects/roblox" ];
+              description = "Extra filesystem paths to grant the Flatpak app, in `flatpak override --filesystem` syntax.";
+            };
           };
         });
         default = [];
@@ -90,6 +96,9 @@ in
               lib.mapAttrsToList (k: v:
                 "${flatpak} override --system --env=${lib.escapeShellArg "${k}=${v}"} ${lib.escapeShellArg p.appId}"
               ) p.env
+              ++ map (fs:
+                "${flatpak} override --system --filesystem=${lib.escapeShellArg fs} ${lib.escapeShellArg p.appId}"
+              ) p.filesystems
             ) cfg.packages;
           in
           ''
