@@ -86,6 +86,15 @@ let
   # Every license the pinned androidenv knows, so new ones (e.g. the XR image licenses) are covered
   androidLicenses = lib.attrNames
     (lib.importJSON "${pkgs.path}/pkgs/development/mobile/androidenv/repo.json").licenses;
+
+  # avdmanager for activation scripts, which run with a minimal PATH: its launcher script needs
+  # awk, sed, find, which and coreutils besides the JDK
+  avdmanager = pkgs.writeShellScript "avdmanager" ''
+    export PATH=${lib.makeBinPath (with pkgs; [ coreutils gawk gnused findutils which ])}:$PATH
+    export JAVA_HOME=${pkgs.jdk.home} ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home}
+    export ANDROID_USER_HOME="$HOME/.android"
+    exec ${androidSdk}/bin/avdmanager "$@"
+  '';
 in
 {
   options = {
@@ -140,6 +149,14 @@ in
           description = "More system image types to build for other AVDs; definitions are merged";
           type = listOf str;
           default = [ ];
+        };
+
+        avdmanager = lib.mkOption {
+          description = "avdmanager wrapped to run from activation scripts (sets PATH and the SDK)";
+          type = path;
+          readOnly = true;
+          default = avdmanager;
+          defaultText = lib.literalExpression "<avdmanager wrapper>";
         };
 
         abi = lib.mkOption {
@@ -207,10 +224,7 @@ in
         let image = "system-images;android-${emu.platformVersion};${emu.systemImageType};${abi}";
         in ''
           if [ ! -e "$HOME/.android/avd/${emu.avd.name}.ini" ]; then
-            # Activation runs with a minimal PATH, so point avdmanager at the JDK explicitly
-            JAVA_HOME=${pkgs.jdk.home} ANDROID_HOME=${cfg.home} ANDROID_SDK_ROOT=${cfg.home} \
-            ANDROID_USER_HOME="$HOME/.android" \
-              ${androidSdk}/bin/avdmanager -s create avd -n ${emu.avd.name} -d ${lib.escapeShellArg emu.avd.device} \
+            ${avdmanager} -s create avd -n ${emu.avd.name} -d ${lib.escapeShellArg emu.avd.device} \
                 -k ${lib.escapeShellArg image} <<< no \
               || echo "android: couldn't create the ${emu.avd.name} AVD" >&2
           fi

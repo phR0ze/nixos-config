@@ -1,7 +1,7 @@
 # Android options
 #
 # ### Purpose
-# Run Android apps day to day in an emulated phone with the Play Store, launched from the XFCE
+# Run Android apps day to day in an emulated tablet with the Play Store, launched from the XFCE
 # System menu. Separate from development: apps.dev.android's `pixel` AVD (T3 Code's) is untouched.
 #
 # - Uses the host's one Android SDK from apps.dev.android, turning on its emulator and adding the
@@ -50,7 +50,7 @@ in
 {
   options = {
     apps.system.android = {
-      enable = lib.mkEnableOption "an emulated Android phone with the Play Store for everyday apps";
+      enable = lib.mkEnableOption "an emulated Android tablet with the Play Store for everyday apps";
 
       avd = {
         name = lib.mkOption {
@@ -60,9 +60,9 @@ in
         };
 
         device = lib.mkOption {
-          description = "Hardware profile id for the AVD (`avdmanager list device`)";
+          description = "Hardware profile id for the AVD (`avdmanager list device`), e.g. `pixel_7` for a phone";
           type = str;
-          default = "pixel_7";
+          default = "pixel_tablet";                     # 2560x1600, landscape
         };
       };
 
@@ -95,14 +95,11 @@ in
     };
 
     # avdmanager only writes the AVD's config; the emulator creates its disks on first boot
-    system.userActivationScripts.android-phone = ''
+    system.userActivationScripts.android-device = ''
       avd="$HOME/.android/avd/${cfg.avd.name}"
       if [ ! -e "$avd.ini" ]; then
-        # Activation runs with a minimal PATH, so point avdmanager at the JDK explicitly
-        JAVA_HOME=${pkgs.jdk.home} ANDROID_HOME=${android.home} ANDROID_SDK_ROOT=${android.home} \
-        ANDROID_USER_HOME="$HOME/.android" \
-          ${android.home}/cmdline-tools/latest/bin/avdmanager -s create avd -n ${cfg.avd.name} \
-            -d ${lib.escapeShellArg cfg.avd.device} -k ${lib.escapeShellArg image} <<< no \
+        ${android.emulator.avdmanager} -s create avd -n ${cfg.avd.name} \
+          -d ${lib.escapeShellArg cfg.avd.device} -k ${lib.escapeShellArg image} <<< no \
           || echo "android: couldn't create the ${cfg.avd.name} AVD" >&2
       fi
 
@@ -122,7 +119,7 @@ in
       (pkgs.makeDesktopItem {
         name = "android";
         desktopName = "Android";
-        comment = "Run Android apps in an emulated phone";
+        comment = "Run Android apps in an emulated tablet";
         exec = "${launcher}";
         icon = "phone";
         categories = [ "System" ];
