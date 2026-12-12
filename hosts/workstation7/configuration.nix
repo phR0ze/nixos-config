@@ -21,6 +21,7 @@
     devices.printers.epson-wf7710 = true;
     devices.printers.brother-hll2405w = true;
 
+    apps.system.android.enable = true;
     apps.network.deskflow.server.enable = true;
     apps.network.rustdesk.autostart = false;
 

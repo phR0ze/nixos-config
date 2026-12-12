@@ -8,6 +8,8 @@
 #   that merge, so each module adds what it needs (apps.dev.flutter adds its versions, see there)
 # - `emulator.enable` (apps.dev.t3code's `devices.android`) adds the emulator, a system image and
 #   the `emulator.avd` virtual device
+# - `emulator.extraSystemImageTypes` adds images for other AVDs (apps.system.android adds the
+#   Play Store image for its everyday phone)
 # - `home` is the SDK path for modules setting `ANDROID_HOME` on services that don't get the
 #   session's variables; such services also need `ANDROID_USER_HOME` (~/.android, see below)
 #
@@ -59,7 +61,7 @@ let
     cmakeVersions = cfg.ndk.cmakeVersions;
     includeEmulator = emu.enable;
     includeSystemImages = emu.enable;
-    systemImageTypes = [ emu.systemImageType ];
+    systemImageTypes = lib.unique ([ emu.systemImageType ] ++ emu.extraSystemImageTypes);
     abiVersions = [ abi ];                              # The host's, for a hardware-accelerated emulator
     useGoogleAPIs = false;
     useGoogleTVAddOns = false;
@@ -132,6 +134,19 @@ in
           description = "System image type, e.g. `google_apis`, `google_apis_playstore`";
           type = str;
           default = "google_apis";
+        };
+
+        extraSystemImageTypes = lib.mkOption {
+          description = "More system image types to build for other AVDs; definitions are merged";
+          type = listOf str;
+          default = [ ];
+        };
+
+        abi = lib.mkOption {
+          description = "ABI of the system images, the host's for hardware acceleration";
+          type = str;
+          readOnly = true;
+          default = abi;
         };
 
         avd = {

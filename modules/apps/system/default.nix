@@ -1,6 +1,7 @@
 { ... }:
 {
   imports = [
+    ./android
     ./devilspie2
     ./flatpak
     ./ghostty
