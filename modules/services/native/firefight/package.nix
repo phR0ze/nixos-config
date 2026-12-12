@@ -22,13 +22,13 @@
 , firefightSrc ? null
 }:
 let
-  version = "0.9.1";
+  version = "0.9.2";
 
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "1e7e6c037a410ce3153ea4ead981ad3b3bf15604";
-    hash = "sha256-75SXUNs+QcASBut5/fzybBcLfwLHk+ji0ZneXyV0tCA=";
+    rev = "8dd5fcd4f5384e883b1c475846c694bac0a54408";
+    hash = "sha256-vlIn56yc+l9ycmhRqRFyR2cqiWFP/O4yVbT9TzlyQSE=";
   };
 
   meta = {
@@ -41,7 +41,7 @@ let
     pname = crate;
     inherit version;
     src = source;
-    cargoHash = "sha256-RoffOpK1dtbpOArPbhdcSPydsQ5Q4CLR0BPvCoumooU=";
+    cargoHash = "sha256-ohwo61JXabWZQ76VHuiNjuEgjsim310Q10g8YmMecdE=";
     cargoBuildFlags = [ "-p" crate ];
     # The test suite runs in the firefight repo; the e2e tests need a live loopback server.
     doCheck = false;
