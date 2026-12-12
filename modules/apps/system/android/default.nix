@@ -11,6 +11,8 @@
 #   activation, so changing an option doesn't need a new AVD
 # - It never sleeps: the launcher keeps the screen on and the lock screen off once Android boots
 #   (see `launcher`), since it's meant to be shut down when not in use
+# - It always cold boots; shut it down with Android's Power off (hold the power button in the
+#   emulator's toolbar), not by closing the window (see `launcher` for why)
 # - Everything here is declarative; only what happens inside Android (Google sign-in, installed
 #   apps, their data) lives in the AVD's disk images in ~/.android/avd and isn't reproduced
 # - Settings take effect at the emulator's next start. Growing `dataSize` resizes the data
@@ -25,7 +27,7 @@
 # ### Getting started
 # - Start "Android" from the System menu, sign in to Google on first boot, install apps from the
 #   Play Store
-# - Sideload: `adb install app.apk` while it runs
+# - Sideload: `adb -s emulator-<port> install app.apk` while it runs
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
@@ -44,10 +46,17 @@ let
     "hw.gpu.enabled" = "yes";
     "hw.gpu.mode" = "host";                             # Render on the host GPU
     "PlayStore.enabled" = "yes";
+    "fastboot.forceColdBoot" = "yes";                   # No quick boot, see `launcher`
+    "fastboot.forceFastBoot" = "no";
   };
 
-  # Never sleep: it's shut down when not in use. Restoring the quick-boot snapshot can leave the
-  # display asleep (a black window that clicks don't wake), so once booted, every launch:
+  # Always a cold boot (~15 s), never quick boot: on NVIDIA the host-GPU renderer can crash in the
+  # driver when the emulator closes, so its snapshot isn't saved. The next quick boot then restores
+  # an older snapshot, which rolls the data disk back too and loses what was done since.
+  # `-no-snapshot` neither loads nor saves one. Shut down with Android's Power off, which flushes
+  # the disk and exits the emulator cleanly.
+  #
+  # Never sleep: it's shut down when not in use. Once booted, every launch:
   # - reports AC power (the emulator otherwise says it's on battery) and keeps the screen on
   #   while powered, with the longest screen timeout as well
   # - disables the lock screen (refused if a PIN or password is set)
@@ -71,7 +80,7 @@ let
         && $adb shell ${lib.escapeShellArg onBoot}
     } >/dev/null 2>&1 &
     exec ${android.home}/emulator/emulator -avd ${cfg.avd.name} -port ${toString cfg.port} -no-boot-anim \
-      ${lib.optionalString cfg.microphone "-allow-host-audio"} "$@"
+      -no-snapshot ${lib.optionalString cfg.microphone "-allow-host-audio"} "$@"
   '';
 in
 {
