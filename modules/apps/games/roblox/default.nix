@@ -11,11 +11,51 @@
 # - The Rojo Studio plugin pinned to the CLI version (see package.nix), copied into Vinegar's Wine
 #   prefix at login once Studio has been launched for the first time
 # - Vinegar gets access to `projectsDir` so Studio can open places built by `rojo build`
+#
+# ### Studio MCP
+# Studio has a built-in MCP server reached through its Windows helper `StudioMCP.exe`.
+# `roblox-studio-mcp` runs that helper under Vinegar's Wine as a stdio MCP server:
+# 1. In Studio: Assistant > ... > Manage MCP Servers > Enable Studio as MCP server
+#    (skip Quick connect, it looks for Windows clients)
+# 2. claude mcp add -s user --transport stdio Roblox_Studio -- roblox-studio-mcp
+# Studio must be running before the client starts.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
   cfg = config.apps.games.roblox;
   rojoPlugin = pkgs.callPackage ./package.nix {};
+
+  # Runs inside the running Vinegar sandbox (flatpak enter) to share Studio's wineserver, since each
+  # flatpak sandbox has its own /tmp and a fresh one would start a second wineserver on the prefix.
+  studioMcp = pkgs.writeShellApplication {
+    name = "roblox-studio-mcp";
+    runtimeInputs = [ config.services.flatpak.package pkgs.gawk ];
+    text = ''
+      app=org.vinegarhq.Vinegar
+      data="$HOME/.var/app/$app/data/vinegar"
+
+      instance=$(flatpak ps --columns=instance,application | awk -v a="$app" '$2 == a { print $1; exit }')
+      if [ -z "$instance" ]; then
+        echo "roblox-studio-mcp: Roblox Studio isn't running, start it first" >&2
+        exit 1
+      fi
+
+      # Newest Studio version's helper
+      exe=""
+      for f in "$data"/versions/*/StudioMCP.exe; do
+        if [ -f "$f" ] && { [ -z "$exe" ] || [ "$f" -nt "$exe" ]; }; then exe="$f"; fi
+      done
+      if [ -z "$exe" ]; then
+        echo "roblox-studio-mcp: StudioMCP.exe not found under $data/versions" >&2
+        exit 1
+      fi
+
+      exec flatpak enter "$instance" env \
+        WINEPREFIX="$data/prefixes/studio" \
+        WINEDEBUG=-all \
+        "$data/kombucha/bin/wine" "$exe"
+    '';
+  };
 
   # Same PulseAudio socket workaround Sober needs to get sound
   pulseEnv.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
@@ -72,7 +112,7 @@ in
         stylua        # Formatter
         luau-lsp      # Language server
         lune          # Standalone Luau runtime for scripts
-      ];
+      ] ++ [ studioMcp ];
 
       # Creates the projects folder and installs the pinned Rojo plugin into Vinegar's Studio
       # prefix. The prefix only exists after Studio's first launch, so until then this skips.
