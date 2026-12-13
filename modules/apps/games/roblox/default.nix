@@ -18,12 +18,17 @@
 # 1. In Studio: Assistant > ... > Manage MCP Servers > Enable Studio as MCP server
 #    (skip Quick connect, it looks for Windows clients)
 # 2. claude mcp add -s user --transport stdio Roblox_Studio -- roblox-studio-mcp
-# Studio must be running before the client starts.
+# Studio must be running before the client starts. The helper is wrapped in mcp-discover-shim.py,
+# which hides the `server/discover` probe that StudioMCP.exe answers with the wrong protocol version.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
   cfg = config.apps.games.roblox;
   rojoPlugin = pkgs.callPackage ./package.nix {};
+
+  # Hides `server/discover` from StudioMCP.exe, which mishandles it (see the script's header)
+  discoverShim = pkgs.writers.writePython3 "mcp-discover-shim" { flakeIgnore = [ "E501" ]; }
+    (builtins.readFile ./mcp-discover-shim.py);
 
   # Runs inside the running Vinegar sandbox (flatpak enter) to share Studio's wineserver, since each
   # flatpak sandbox has its own /tmp and a fresh one would start a second wineserver on the prefix.
@@ -50,7 +55,7 @@ let
         exit 1
       fi
 
-      exec flatpak enter "$instance" env \
+      exec ${discoverShim} flatpak enter "$instance" env \
         WINEPREFIX="$data/prefixes/studio" \
         WINEDEBUG=-all \
         "$data/kombucha/bin/wine" "$exe"
