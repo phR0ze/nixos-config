@@ -17,9 +17,8 @@ in
       enable = lib.mkEnableOption "Install Blender 3D creation suite";
       roblox = lib.mkOption {
         type = lib.types.bool;
-        default = config.apps.games.roblox.enable && config.apps.games.roblox.studio;
-        defaultText = lib.literalExpression
-          "config.apps.games.roblox.enable && config.apps.games.roblox.studio";
+        default = config.apps.games.roblox.studio;
+        defaultText = lib.literalExpression "config.apps.games.roblox.studio";
         description = "Include Roblox's Upload to Roblox add-on.";
       };
     };

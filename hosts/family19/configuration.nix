@@ -20,6 +20,6 @@
 
     services.native.firefight.client.enable = true;
     services.native.smb.enable = true;
-    apps.games.roblox.enable = true;
+    apps.games.roblox.player = true;
   };
 }

@@ -1,4 +1,7 @@
-# Roblox via Sober (Flatpak), with optional Roblox Studio via Vinegar (Flatpak, runs under Wine)
+# Roblox player via Sober (Flatpak) and/or Roblox Studio via Vinegar (Flatpak, runs under Wine)
+#
+# Set `player` and/or `studio`; `enable` follows from them. Studio doesn't need the player since
+# Play and Test run inside Studio.
 #
 # ### Studio
 # Studio also installs the Rojo toolchain for file-based development:
@@ -20,7 +23,13 @@ in
 {
   options = {
     apps.games.roblox = {
-      enable = lib.mkEnableOption "Install and config roblox";
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = cfg.player || cfg.studio;
+        defaultText = lib.literalExpression "player || studio";
+        description = "Whether the Roblox module is active; on whenever player or studio is set.";
+      };
+      player = lib.mkEnableOption "Install the Roblox player via Sober";
       studio = lib.mkEnableOption "Install Roblox Studio via Vinegar along with the Rojo toolchain";
       projectsDir = lib.mkOption {
         type = lib.types.str;
@@ -32,13 +41,17 @@ in
 
   config = lib.mkMerge [
     (lib.mkIf cfg.enable {
-      apps.system.flatpak = {
-        enable = true;
-        packages = [{
-          appId = "org.vinegarhq.Sober";
-          env = pulseEnv;
-        }];
-      };
+      assertions = [{
+        assertion = cfg.player || cfg.studio;
+        message = "apps.games.roblox needs player and/or studio enabled";
+      }];
+      apps.system.flatpak.enable = true;
+    })
+    (lib.mkIf (cfg.enable && cfg.player) {
+      apps.system.flatpak.packages = [{
+        appId = "org.vinegarhq.Sober";
+        env = pulseEnv;
+      }];
     })
     (lib.mkIf (cfg.enable && cfg.studio) {
       assertions = [{

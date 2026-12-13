@@ -26,7 +26,7 @@
 
     apps.dev.opencode.enable = true;
 
-    apps.games.roblox.enable = true;
+    apps.games.roblox.player = true;
     apps.games.hedgewars.enable = true;
     apps.games.superTuxKart.enable = true;
     apps.media.freecad.enable = true;

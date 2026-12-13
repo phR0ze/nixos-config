@@ -30,7 +30,7 @@
     apps.dev.claude.oauthToken.enable = false;
     apps.dev.claude.jarvis.enable = true;
 
-    apps.games.roblox.enable = true;
+    apps.games.roblox.player = true;
     apps.games.roblox.studio = true;
     apps.games.hedgewars.enable = true;
     apps.games.superTuxKart.enable = true;
