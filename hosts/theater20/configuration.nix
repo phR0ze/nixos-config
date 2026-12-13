@@ -25,5 +25,6 @@
     apps.dev.flutter.enable = true;
     apps.games.hedgewars.enable = true;
     apps.games.superTuxKart.enable = true;
+    apps.games.steam.remotePlay.client.enable = true;
   };
 }

@@ -34,7 +34,9 @@
     apps.games.roblox.studio = true;
     apps.games.hedgewars.enable = true;
     apps.games.superTuxKart.enable = true;
+    apps.games.steam.remotePlay.server.enable = true;
     apps.media.freecad.enable = true;
+    apps.media.blender.enable = true;
 
     services.native.smb.enable = true;
     virtualization.podman.enable = true;

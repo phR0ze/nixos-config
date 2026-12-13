@@ -1,6 +1,7 @@
 { ... }:
 {
   imports = [
+    ./blender
     ./freecad
     ./gen-thumbs
     ./handbrake
