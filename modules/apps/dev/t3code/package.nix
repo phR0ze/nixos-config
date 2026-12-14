@@ -62,6 +62,11 @@
 #   (from the main checkout, also when started in a worktree) and adds `/.worktrees/` to the
 #   repository's .git/info/exclude; multi-repository task folders go in <project>/.worktrees/<branch>.
 #   Restore, rollback and cleanup treat them as managed (apps/server/src/worktreesDirectory.ts)
+# - patches/0016-feat-thread-clear.patch: "Clear thread" in the thread's right-click menu and the
+#   command palette resets a thread in place (no messages, fresh provider session, no linked
+#   PRs/issues) but keeps its name, project, branch and files (apps/web/src/lib/clearThread.ts). On
+#   the server, the next message starts Claude as `/clear` does (contextBoundary.ts) and is the start
+#   that rewinding with files goes back to (CheckpointRollbackService.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files
@@ -79,7 +84,8 @@
 #    splits the popup check out of workspaceFocus.ts's `move` and adds to the command lists; 0003 sits
 #    next to ChatView.tsx's maximize-request effect; 0004 touches usePreviewPanelInlineSize.ts; 0006
 #    adds to the same command lists as 0002 and relies on the `file-tree-container` element name; 0010
-#    adds to them too and changes Sidebar.tsx's jump labels and shortcut handler)
+#    adds to them too and changes Sidebar.tsx's jump labels and shortcut handler; 0016 touches the
+#    thread menus, useThreadActions.ts and relies on waitForRevertedMessage)
 # 5. Check nixpkgs' t3code PRs for packaging changes the new release needs
 #---------------------------------------------------------------------------------------------------
 {
