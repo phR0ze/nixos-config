@@ -1,10 +1,11 @@
 feat(threads): add "Clear thread" to the thread menu
 
-Reset a thread to an empty one in place: rewind it to before its first message without restoring
-files, which starts a fresh provider session, then unlink its pull requests and issues. The thread
-keeps its name, project, branch, model and place in the sidebar. Unavailable while the thread or its
-background work runs, before it has a conversation, and for forks and imports, whose start is the
-history they inherited.
+Reset a thread's conversation in place, without asking first: rewind it to before its first message
+without restoring files, which starts a fresh provider session, then stop its pull request watches,
+whose wakes would reach an agent without the context. The thread keeps its name, project, branch,
+model, linked pull requests and issues, and place in the sidebar. Unavailable while the thread or
+its background work runs, before it has a conversation, and for forks and imports, whose start is
+the history they inherited.
 
 On the server, for a conversation rolled back to its start:
 - The first message to Claude starts a fresh session, as with `/clear`. A late update from the
@@ -349,7 +350,7 @@ index 80e02130..94e90016 100644
    "folder-plus": FolderPlusIcon,
    "git-branch": GitBranchIcon,
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index e7be34d7..ab6a2580 100644
+index e7be34d7..ee983b93 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -128,6 +128,7 @@ import {
@@ -364,7 +365,7 @@ index e7be34d7..ab6a2580 100644
      reorderActiveThread,
      markThreadUnread,
      archiveThread,
-+    confirmAndClearThread,
++    clearThread,
      deleteThread,
    } = useThreadActions();
    const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -381,7 +382,7 @@ index e7be34d7..ab6a2580 100644
              copyThreadIdToClipboard(thread.id, { threadId: thread.id });
              return;
 +          case "clear": {
-+            const result = await confirmAndClearThread(threadRef);
++            const result = await clearThread(threadRef);
 +            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
 +              const error = squashAtomCommandFailure(result);
 +              toastManager.add(
@@ -499,7 +500,7 @@ index 7754e191..95d65151 100644
      { tag: "path", attrs: { d: "M12 17v5" } },
      { tag: "path", attrs: { d: "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" } },
 diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
-index f058c47a..67626e1d 100644
+index f058c47a..2357902e 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.test.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
 @@ -120,6 +120,7 @@ vi.mock("./useSettings", () => ({
@@ -514,7 +515,7 @@ index f058c47a..67626e1d 100644
          "pinThread",
          "confirmAndUnpinThread",
          "archiveThread",
-+        "confirmAndClearThread",
++        "clearThread",
          "deleteThread",
        ].map((action) => [
          action,
@@ -528,7 +529,7 @@ index f058c47a..67626e1d 100644
      async (action) => {
        state.granted.add("secondary");
 diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
-index 9c3bda04..7dda6ac3 100644
+index 9c3bda04..120ff26a 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.ts
 @@ -52,7 +52,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
@@ -544,7 +545,7 @@ index 9c3bda04..7dda6ac3 100644
      confirmAndUnpinThread,
      setThreadAutoSettle,
      archiveThread,
-+    confirmAndClearThread,
++    clearThread,
      deleteThread,
      markThreadUnread,
      turnThreadIntoProject,
@@ -556,20 +557,18 @@ index 9c3bda04..7dda6ac3 100644
        isRunning: !threadRuntimeCanArchive(thread.runtime),
        hasCompletedRun: thread.latestRun?.completedAt != null,
        supports,
-@@ -317,6 +319,11 @@ export function useThreadActionMenu(input: {
+@@ -317,6 +319,9 @@ export function useThreadActionMenu(input: {
          case "copy-thread-id":
            copyThreadIdToClipboard(thread.id, { threadId: thread.id });
            return;
 +        case "clear":
-+          await reportFailure(m(msg("Failed to clear thread")), () =>
-+            confirmAndClearThread(threadRef),
-+          );
++          await reportFailure(m(msg("Failed to clear thread")), () => clearThread(threadRef));
 +          return;
          case "archive": {
            if (confirmThreadArchive) {
              const confirmed = await settlePromise(() =>
 diff --git a/apps/web/src/hooks/useThreadActions.ts b/apps/web/src/hooks/useThreadActions.ts
-index d6868fbc..14692ba5 100644
+index d6868fbc..8d2d1902 100644
 --- a/apps/web/src/hooks/useThreadActions.ts
 +++ b/apps/web/src/hooks/useThreadActions.ts
 @@ -18,6 +18,7 @@ import {
@@ -601,28 +600,31 @@ index d6868fbc..14692ba5 100644
  function threadOperationFailure(target: ScopedThreadRef) {
    return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
      ? null
-@@ -310,6 +318,15 @@ export function useThreadActions() {
+@@ -310,6 +318,12 @@ export function useThreadActions() {
    const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
      reportFailure: false,
    });
 +  const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
 +    reportFailure: false,
 +  });
-+  const unlinkThreadPullRequest = useAtomCommand(threadEnvironment.unlinkPullRequest, {
-+    reportFailure: false,
-+  });
-+  const unlinkThreadIssue = useAtomCommand(threadEnvironment.unlinkIssue, {
++  const watchThreadPullRequest = useAtomCommand(threadEnvironment.watchPullRequest, {
 +    reportFailure: false,
 +  });
    const settleThreadMutation = useOrchestrationCommand(
      threadEnvironment.settle,
      { reportFailure: false },
-@@ -1028,6 +1045,87 @@ export function useThreadActions() {
+@@ -1028,6 +1042,63 @@ export function useThreadActions() {
      );
    };
  
-+  /** Resets the thread to an empty one that keeps its name, project, branch and files. */
++  /**
++   * Resets the thread's conversation. It keeps its name, project, branch, files and linked pull
++   * requests and issues, but stops watching them: a wake would reach an agent without the context.
++   * Runs without asking first.
++   */
 +  const clearThread = async (target: ScopedThreadRef) => {
++    const permissionFailure = threadOperationFailure(target);
++    if (permissionFailure) return permissionFailure;
 +    const { environmentId, threadId } = target;
 +    const result = await settlePromise(async () => {
 +      if (!canClearThread(target)) {
@@ -648,74 +650,44 @@ index d6868fbc..14692ba5 100644
 +    });
 +    if (result._tag === "Failure") return result;
 +    const thread = readThreadShell(target);
-+    const unlinked = [];
-+    for (const { host, repository, number } of visibleThreadPullRequests(
++    const stopped = [];
++    for (const { host, repository, number, watch } of visibleThreadPullRequests(
 +      thread?.pullRequests ?? [],
 +    )) {
-+      unlinked.push(
-+        await unlinkThreadPullRequest({
++      if (watch === undefined) continue;
++      stopped.push(
++        await watchThreadPullRequest({
 +          environmentId,
-+          input: { threadId, host, repository, number },
++          input: { threadId, host, repository, number, watching: false },
 +        }),
 +      );
 +    }
-+    for (const { tracker, host, scope, key } of thread?.issues ?? []) {
-+      unlinked.push(
-+        await unlinkThreadIssue({ environmentId, input: { threadId, tracker, host, scope, key } }),
-+      );
-+    }
-+    if (unlinked.some((entry) => entry._tag === "Failure")) {
++    if (stopped.some((entry) => entry._tag === "Failure")) {
 +      toastManager.add(
 +        stackedThreadToast({
 +          type: "warning",
-+          title: m(msg("Thread cleared, but some links remain")),
-+          description: m(msg("Unlink the remaining pull requests and issues from the thread.")),
++          title: m(msg("Thread cleared, but still watching a pull request")),
++          description: m(msg("Stop watching it from the thread's pull requests.")),
 +        }),
 +      );
 +    }
 +    return result;
 +  };
 +
-+  const confirmAndClearThread = async (target: ScopedThreadRef) => {
-+    const permissionFailure = threadOperationFailure(target);
-+    if (permissionFailure) return permissionFailure;
-+    const localApi = readLocalApi();
-+    const title = resolveThreadTarget(target)?.thread.title ?? null;
-+    if (!localApi) return AsyncResult.success(undefined);
-+    const confirmed = await settlePromise(() =>
-+      localApi.dialogs.confirm(
-+        [
-+          title === null
-+            ? m(msg('Clear thread "this thread"?'))
-+            : m(msg('Clear thread "{title}"?', { title })),
-+          m(
-+            msg(
-+              "This removes its messages and its linked pull requests and issues. Its name, project and files stay as they are. This cannot be undone.",
-+            ),
-+          ),
-+        ].join("\n"),
-+        { variant: "destructive" },
-+      ),
-+    );
-+    if (confirmed._tag === "Failure") return confirmed;
-+    if (!confirmed.value) return AsyncResult.success(undefined);
-+    return clearThread(target);
-+  };
-+
    const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
      const permissionFailure = threadOperationFailure(target);
      if (permissionFailure) return permissionFailure;
-@@ -1061,6 +1159,7 @@ export function useThreadActions() {
+@@ -1061,6 +1132,7 @@ export function useThreadActions() {
    return {
      archiveThread,
      unarchiveThread,
-+    confirmAndClearThread,
++    clearThread,
      deleteThread,
      confirmAndDeleteThread,
      settleThread,
 diff --git a/apps/web/src/lib/clearThread.test.ts b/apps/web/src/lib/clearThread.test.ts
 new file mode 100644
-index 00000000..977cf2b3
+index 00000000..a3477c85
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.test.ts
 @@ -0,0 +1,77 @@
@@ -770,7 +742,7 @@ index 00000000..977cf2b3
 +    },
 +  );
 +
-+  it("allows a pull request watch, which ends with its link", () => {
++  it("allows a pull request watch, which clearing stops", () => {
 +    expect(
 +      canClearThreadShell({
 +        ...finished,
@@ -798,7 +770,7 @@ index 00000000..977cf2b3
 +});
 diff --git a/apps/web/src/lib/clearThread.ts b/apps/web/src/lib/clearThread.ts
 new file mode 100644
-index 00000000..bd185b5b
+index 00000000..a634e247
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.ts
 @@ -0,0 +1,104 @@
@@ -819,8 +791,8 @@ index 00000000..bd185b5b
 +
 +/**
 + * A thread can be cleared once it has a finished conversation and no background work, whose
-+ * results would reach the cleared thread. Pull request watches end with their links. A fork's or an
-+ * import's start is the history it inherited, so clearing one would not empty it.
++ * results would reach the cleared thread. Clearing stops pull request watches itself. A fork's or
++ * an import's start is the history it inherited, so clearing one would not empty it.
 + */
 +export function canClearThreadShell(
 +  thread: Pick<

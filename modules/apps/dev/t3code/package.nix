@@ -63,10 +63,11 @@
 #   repository's .git/info/exclude; multi-repository task folders go in <project>/.worktrees/<branch>.
 #   Restore, rollback and cleanup treat them as managed (apps/server/src/worktreesDirectory.ts)
 # - patches/0016-feat-thread-clear.patch: "Clear thread" in the thread's right-click menu and the
-#   command palette resets a thread in place (no messages, fresh provider session, no linked
-#   PRs/issues) but keeps its name, project, branch and files (apps/web/src/lib/clearThread.ts). On
-#   the server, the next message starts Claude as `/clear` does (contextBoundary.ts) and is the start
-#   that rewinding with files goes back to (CheckpointRollbackService.ts)
+#   command palette resets a thread in place (no messages, fresh provider session, PR watches
+#   stopped), without confirmation, but keeps its name, project, branch, files and linked PRs/issues
+#   (apps/web/src/lib/clearThread.ts). On the server, the next message starts Claude as `/clear` does
+#   (contextBoundary.ts) and is the start that rewinding with files goes back to
+#   (CheckpointRollbackService.ts)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files

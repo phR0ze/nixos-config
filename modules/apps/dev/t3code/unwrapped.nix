@@ -76,7 +76,7 @@ stdenv.mkDerivation (
     # Local: `@../`, `@/` and `@~/` in the composer browse and link paths outside the project
     # Local: `t3 project list` prints project ids, titles and folders
     # Local: a relative worktree location (e.g. `.worktrees`) puts worktrees inside each repository
-    # Local: "Clear thread" in the thread menu, resetting a thread in place to an empty one
+    # Local: "Clear thread" in the thread menu, resetting a thread's conversation in place
     patches = [
       ./patches/0001-feat-snapshot-x11-capture.patch
       ./patches/0002-feat-right-panel-switch.patch
