@@ -543,6 +543,11 @@ in
       services.native.immich.domains = cfg.network.domains;
     })
 
+    (lib.mkIf config.services.native.header-logger.enable {
+      services.native.header-logger.sopsFile = cfg.sopsFile;
+      services.native.header-logger.domains = cfg.network.domains;
+    })
+
     # Immich on this host is reached over loopback. The public URL follows the Newt resource that
     # publishes the proxy's subdomain, else the primary zone, and becomes Immich's external domain
     # so share links carry it

@@ -82,6 +82,7 @@
 #                 adguard: { private: true, roles: [ "Admins" ] }  # public + private
 #                 photos: { sso: false }                   # public, no Pangolin login
 #                 ssh: { public: false, private: true, port: 22 }  # host sshd, not Caddy
+#                 mcp: { allowAnthropic: true }            # SSO, except claude.ai connectors
 # ```
 # Every resource is named `<subdomain>.<pangolin.domain>` end to end - Caddy must serve that
 # subdomain on `pangolin.domain` (asserted; see the app's `whichDomains` and `host.network.domains`).
@@ -89,6 +90,13 @@
 #   gateway (`https://host.containers.internal:443`) with the SNI and Host header set to that same
 #   name. `sso = false` drops the SSO gate entirely, for apps that do their own access control
 #   (immich-public-proxy, whose share links carry their own key and optional password).
+# - Anthropic bypass (`allowAnthropic`): adds one `allow`/`cidr` rule per range in `anthropicCidrs`,
+#   Anthropic's outbound ranges for claude.ai connector and MCP calls, which skip Pangolin's auth.
+#   Everyone else matches no rule and still gets SSO, so it requires `sso = true`. The ranges are
+#   shared by every Anthropic customer, so the app must still check its own credential (e.g. a
+#   connector's static `Authorization` header). Resources without it send no `rules` key at all,
+#   leaving their blueprint hash and any dashboard rules untouched. After the first apply, check
+#   the resource's Rules tab shows rules enabled (the blueprint docs don't say a flag is needed).
 # - Health check (`healthCheck`, on by default for public resources): Newt GETs
 #   `healthCheck.path` (default `/`) on Caddy every 30s with the Host header set to the resource's
 #   name, and reports it to Pangolin: healthy on any 2xx after redirects, unhealthy after 3 misses
@@ -140,6 +148,10 @@ let
   cfg = config.services.oci.newt;
   image = "docker.io/fosrl/newt";
   caddy = config.services.native.caddy;
+
+  # Anthropic's outbound IPv4 ranges for connector and MCP tool calls, see "Blueprints" above.
+  # Source: https://platform.claude.com/docs/en/api/ip-addresses (outbound, not inbound)
+  anthropicCidrs = [ "160.79.104.0/21" "153.61.208.0/20" ];
 
   # Only enabled instances get a container, network, secret and egress rule
   enabled = lib.filterAttrs (_: inst: inst.enable) cfg.instances;
@@ -221,6 +233,17 @@ let
         '';
         type = types.bool;
         default = true;
+      };
+
+      allowAnthropic = lib.mkOption {
+        description = ''
+          Let Anthropic's connector ranges (`anthropicCidrs`) past Pangolin's auth with `allow`
+          rules, so a claude.ai custom connector can reach the public resource while everyone else
+          still gets SSO. Requires `sso`; the app must check its own credential too (see
+          "Blueprints").
+        '';
+        type = types.bool;
+        default = false;
       };
 
       enabled = lib.mkOption {
@@ -390,6 +413,9 @@ let
         # Without `healthcheck` Pangolin turns the target's check off
         targets = [ ({ hostname = "host.containers.internal"; port = 443; method = "https"; }
           // lib.optionalAttrs res.healthCheck.enable { healthcheck = healthcheckOf res; }) ];
+      } // lib.optionalAttrs res.allowAnthropic {
+        # Omitted otherwise, so existing resources' blueprints and dashboard rules don't change
+        rules = map (cidr: { action = "allow"; match = "cidr"; value = cidr; }) anthropicCidrs;
       }) publicRes;
       # Keyed the same as a public one: Pangolin keeps the two in separate tables
       "private-resources" = lib.mapAttrs (_: res: {
@@ -435,6 +461,9 @@ let
       # Roles and users only grant access through SSO, or to the private resource
       { assertion = res.sso || res.private || (res.roles == null && res.users == [ ]);
         message = "${id} has 'sso = false', so its 'roles'/'users' would grant nothing - remove them"; }
+      # The allow rules only mean something in front of an SSO gate
+      { assertion = res.allowAnthropic -> (res.public && res.sso);
+        message = "${id} sets 'allowAnthropic', which only bypasses SSO on a public resource - it needs 'public' and 'sso' left on"; }
       # Public resources are HTTPS to Caddy; raw TCP is private only
       { assertion = res.port == 443 || !res.public;
         message = "${id} targets port ${toString res.port}, which isn't Caddy, so it can only be private - set 'public = false'"; }

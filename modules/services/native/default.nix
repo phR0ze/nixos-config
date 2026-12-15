@@ -10,6 +10,7 @@
     ./collabora
     ./crowdsec.nix
     ./firefight
+    ./header-logger
     ./immich
     ./immich-public-proxy
     ./jellyfin.nix
