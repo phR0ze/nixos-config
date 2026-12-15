@@ -68,6 +68,7 @@
 #   self-contained LAPI in the container instead.
 # - No geo-blocking in Traefik: the host's prerouting geo-block (devices.network.harden, asserted
 #   below) drops non-US connections to every published port before they reach any container.
+#   Exceptions come from `host.network.allow` (e.g. Anthropic's ranges for claude.ai connectors).
 # ### Secrets
 # `sopsFile` must point at a `secrets.enc.yaml` holding (key names configurable via the `*Ref`
 # options, always nested under `<name>/`):
@@ -572,11 +573,12 @@ let
     ${crowdsecTrustedAllowList}
   '';
 
-  # trustedClients entries (the host's `network.allowList`) appended to clientTrustedIPs, which
-  # skips the bouncer entirely - LAPI decisions and AppSec - for those clients. Keeps a trusted
-  # site (e.g. the homelab's Newt registering over the API/websocket) from being locked out by a
-  # community-blocklist or captcha decision on its public IP, or by AppSec being unreachable while
-  # crowdsec restarts. Explicit absolute-column lines for the same reason as wildcardTls above.
+  # trustedClients entries (the host's `full`-trust `network.allow` entries) appended to
+  # clientTrustedIPs, which skips the bouncer entirely - LAPI decisions and AppSec - for those
+  # clients. Keeps a trusted site (e.g. the homelab's Newt registering over the API/websocket) from
+  # being locked out by a community-blocklist or captcha decision on its public IP, or by AppSec
+  # being unreachable while crowdsec restarts. Explicit absolute-column lines for the same reason as
+  # wildcardTls above.
   crowdsecTrustedAllowList = lib.concatMapStringsSep "\n"
     (ip: "            - \"${ip}\"") cfg.trustedClients;
 
@@ -860,9 +862,9 @@ in
       description = ''
         CIDRs/IPs appended to the Traefik crowdsec bouncer's `clientTrustedIPs`, so these clients
         skip CrowdSec entirely (LAPI decisions and AppSec) - e.g. the homelab's public IP, so its
-        Newt can't be locked out of registering. Normally forwarded from `host.network.allowList`,
-        which also exempts them from the host geo-block. Only list addresses you control: never
-        shared/CGNAT ranges, which would exempt strangers too.
+        Newt can't be locked out of registering. Normally forwarded from the `full`-trust entries of
+        `host.network.allow`, which also exempts them from the host geo-block. Only list addresses
+        you control: never shared/CGNAT ranges, which would exempt strangers too.
       '';
       type = lib.types.listOf lib.types.str;
       default = [ ];

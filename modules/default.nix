@@ -20,6 +20,11 @@ let
   cfg = config.host;
   host = args.host or {};
 
+  # `host.network.allow` entries' CIDRs: every entry, or only those at `full` trust
+  allowCidrs = entries: lib.concatMap (e: e.cidrs) (lib.attrValues entries);
+  allowAll = allowCidrs cfg.network.allow;
+  allowFull = allowCidrs (lib.filterAttrs (_: e: e.trust == "full") cfg.network.allow);
+
   # Args-supplied xfce desktop variant selections, e.g. `host.desktop.xfce.standard = true`
   xfce = host.desktop.xfce or {};
 
@@ -255,16 +260,44 @@ in
               default = dnsDefaults;
             };
 
-            allowList = lib.mkOption {
+            allow = lib.mkOption {
               description = ''
-                Trusted management IPs/CIDRs exempted from the hardening mechanisms: the geo-filter
-                (`devices.network.harden.geoblockAllowList`), CrowdSec's ban engine
-                (`services.native.crowdsec.allowlist`), and on a Pangolin host its Traefik CrowdSec
-                bouncer (`services.oci.pangolin.trustedClients`) - e.g. a homelab's public IP so its
-                Newt can always register.
+                Named IP/CIDR exceptions to the hardening mechanisms, each at a `trust` level:
+                - `geoblock`: only past the geo/datacenter filter
+                  (`devices.network.harden.geoblockAllowList`). For shared third-party ranges
+                  (webhooks, monitors, Anthropic), which must not escape CrowdSec or AppSec.
+                - `full`: also exempt from CrowdSec's ban engine (`services.native.crowdsec.allowlist`)
+                  and, on a Pangolin host, its Traefik CrowdSec bouncer and AppSec
+                  (`services.oci.pangolin.trustedClients`). Only for addresses you control, e.g. a
+                  homelab's public IP so its Newt can always register.
+                Two names are also read directly:
+                - `admin`: its first CIDR is `services.native.alerts.publicIp.expected`.
+                - `anthropic`: Anthropic's outbound ranges, `services.oci.newt.anthropicCidrs` for
+                  Newt resources with `allowAnthropic`. Pair with `trust = "geoblock"` on the
+                  Pangolin VPS so the connectors get past its geo/datacenter block.
+                  Source: https://platform.claude.com/docs/en/api/ip-addresses (outbound).
               '';
-              type = types.listOf types.str;
-              default = host.network.allowList or [ ];
+              type = types.attrsOf (types.submodule {
+                options = {
+                  cidrs = lib.mkOption {
+                    description = "IPs/CIDRs in this exception";
+                    type = types.listOf types.str;
+                    default = [ ];
+                  };
+                  trust = lib.mkOption {
+                    description = "How far these addresses are exempted, see `host.network.allow`";
+                    type = types.enum [ "geoblock" "full" ];
+                    default = "geoblock";  # The least access, if forgotten
+                  };
+                };
+              });
+              default = host.network.allow or { };
+              example = lib.literalExpression ''
+                {
+                  admin = { cidrs = [ "203.0.113.7" ]; trust = "full"; };
+                  anthropic = { cidrs = [ "160.79.104.0/21" "153.61.208.0/20" ]; trust = "geoblock"; };
+                }
+              '';
             };
           };
 
@@ -401,13 +434,16 @@ in
       devices.network.nic0.name = cfg.network.nic0.name;
       devices.network.nic0.ip = cfg.network.nic0.ip;
       devices.network.nic0.mapNameFromMAC = cfg.network.nic0.mapNameFromMAC;
-      devices.network.harden.geoblockAllowList = cfg.network.allowList;
+      devices.network.harden.geoblockAllowList = allowAll;
       users.users.root.openssh.authorizedKeys.keys = cfg.users.root.authorizedKeys;
 
       # An un-migrated args file would otherwise silently leave the host with no domains
       assertions = [
         { assertion = !(host.network or { }) ? domain;
           message = "host.network.domain was renamed to host.network.domains (a list, primary first) — update this host's args"; }
+        # Or a VPS would silently lose its admin geoblock/CrowdSec exemptions
+        { assertion = !(host.network or { }) ? allowList;
+          message = "host.network.allowList was replaced by host.network.allow — move it to `allow.admin = { cidrs = [ ... ]; trust = \"full\"; }` in this host's args"; }
       ];
     }
 
@@ -638,12 +674,12 @@ in
     (lib.mkIf config.services.native.alerts.enable {
       services.native.alerts.sopsFile = cfg.sopsFile;
       services.native.alerts.publicIp.expected =
-        lib.mkIf (cfg.network.allowList != [ ]) (lib.head cfg.network.allowList);
+        lib.mkIf ((cfg.network.allow.admin.cidrs or [ ]) != [ ]) (lib.head cfg.network.allow.admin.cidrs);
     })
 
     (lib.mkIf config.services.native.crowdsec.enable {
       services.native.crowdsec.sopsFile = cfg.sopsFile;
-      services.native.crowdsec.allowlist = cfg.network.allowList;
+      services.native.crowdsec.allowlist = allowFull;
     })
 
     # Nightly backups, each service snapshots into its own `<backupDir>/<app>` subdirectory
@@ -680,7 +716,7 @@ in
         # Every zone becomes a config-managed Pangolin domain; the dashboard uses the first
         services.oci.pangolin.domains = cfg.network.domains;
         services.oci.pangolin.acmeEmail = arg "acmeEmail";
-        services.oci.pangolin.trustedClients = cfg.network.allowList;
+        services.oci.pangolin.trustedClients = allowFull;
       }
     ))
 
@@ -698,6 +734,7 @@ in
           user = arg "user";
           port = arg "port";
           instances = arg "instances";
+          anthropicCidrs = cfg.network.allow.anthropic.cidrs or [ ];
         };
       }
     ))

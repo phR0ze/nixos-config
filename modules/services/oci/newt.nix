@@ -90,8 +90,10 @@
 #   gateway (`https://host.containers.internal:443`) with the SNI and Host header set to that same
 #   name. `sso = false` drops the SSO gate entirely, for apps that do their own access control
 #   (immich-public-proxy, whose share links carry their own key and optional password).
-# - Anthropic bypass (`allowAnthropic`): adds one `allow`/`cidr` rule per range in `anthropicCidrs`,
-#   Anthropic's outbound ranges for claude.ai connector and MCP calls, which skip Pangolin's auth.
+# - Anthropic bypass (`allowAnthropic`): adds one `allow`/`cidr` rule per range in `anthropicCidrs`
+#   (from `host.network.allow.anthropic`), Anthropic's outbound ranges for claude.ai connector and
+#   MCP calls, which skip Pangolin's auth. The Pangolin VPS must list the same ranges in its own
+#   `host.network.allow.anthropic` (`trust = "geoblock"`) to let them past its geo/datacenter block.
 #   Everyone else matches no rule and still gets SSO, so it requires `sso = true`. The ranges are
 #   shared by every Anthropic customer, so the app must still check its own credential (e.g. a
 #   connector's static `Authorization` header). Resources without it send no `rules` key at all,
@@ -148,10 +150,6 @@ let
   cfg = config.services.oci.newt;
   image = "docker.io/fosrl/newt";
   caddy = config.services.native.caddy;
-
-  # Anthropic's outbound IPv4 ranges for connector and MCP tool calls, see "Blueprints" above.
-  # Source: https://platform.claude.com/docs/en/api/ip-addresses (outbound, not inbound)
-  anthropicCidrs = [ "160.79.104.0/21" "153.61.208.0/20" ];
 
   # Only enabled instances get a container, network, secret and egress rule
   enabled = lib.filterAttrs (_: inst: inst.enable) cfg.instances;
@@ -415,7 +413,7 @@ let
           // lib.optionalAttrs res.healthCheck.enable { healthcheck = healthcheckOf res; }) ];
       } // lib.optionalAttrs res.allowAnthropic {
         # Omitted otherwise, so existing resources' blueprints and dashboard rules don't change
-        rules = map (cidr: { action = "allow"; match = "cidr"; value = cidr; }) anthropicCidrs;
+        rules = map (cidr: { action = "allow"; match = "cidr"; value = cidr; }) cfg.anthropicCidrs;
       }) publicRes;
       # Keyed the same as a public one: Pangolin keeps the two in separate tables
       "private-resources" = lib.mapAttrs (_: res: {
@@ -464,6 +462,8 @@ let
       # The allow rules only mean something in front of an SSO gate
       { assertion = res.allowAnthropic -> (res.public && res.sso);
         message = "${id} sets 'allowAnthropic', which only bypasses SSO on a public resource - it needs 'public' and 'sso' left on"; }
+      { assertion = res.allowAnthropic -> cfg.anthropicCidrs != [ ];
+        message = "${id} sets 'allowAnthropic' but 'anthropicCidrs' is empty - set host.network.allow.anthropic.cidrs in this host's args"; }
       # Public resources are HTTPS to Caddy; raw TCP is private only
       { assertion = res.port == 443 || !res.public;
         message = "${id} targets port ${toString res.port}, which isn't Caddy, so it can only be private - set 'public = false'"; }
@@ -612,6 +612,16 @@ in
       '';
       type = types.bool;
       default = true;
+    };
+
+    anthropicCidrs = lib.mkOption {
+      description = ''
+        Anthropic's outbound ranges, allowed past Pangolin's auth on resources with
+        `allowAnthropic` (see "Blueprints"). From `host.network.allow.anthropic.cidrs`.
+      '';
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "160.79.104.0/21" "153.61.208.0/20" ];
     };
 
     logLevel = lib.mkOption {

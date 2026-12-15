@@ -7,7 +7,7 @@
 # - Configurable alerts for down/unhealthy podman containers
 # - Configurable alerts for new upstream releases of pinned container images, or new builds of a
 #   floating tag pinned by digest
-# - Configurable alerts for a public IP that no longer matches `host.network.allowList`
+# - Configurable alerts for a public IP that no longer matches `host.network.allow.admin`
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
@@ -293,7 +293,7 @@ in
           Push a notification when this host's public IPv4 address stops matching `expected`, e.g.
           a homelab whose ISP-assigned address a Pangolin VPS allowlists, so Newt isn't banned once
           it changes. Only for the host whose own address `expected` is: on the VPS the same
-          allowList holds the homelab's address, not its own.
+          `allow.admin` holds the homelab's address, not its own.
         '';
         type = lib.types.bool;
         default = false;
@@ -301,8 +301,8 @@ in
 
       expected = lib.mkOption {
         description = ''
-          The address this host should have. Forwarded from the first `host.network.allowList`
-          entry by `modules/default.nix`, a `/32` suffix dropped.
+          The address this host should have. Forwarded from the first `host.network.allow.admin`
+          CIDR by `modules/default.nix`, a `/32` suffix dropped.
         '';
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -743,7 +743,7 @@ in
       assertions = [
         { assertion = cfg.publicIp.expected != null
             && builtins.match "[0-9]+(\\.[0-9]+){3}" expected != null;
-          message = "services.native.alerts.publicIp requires 'expected' to be a single IPv4 address, normally the first host.network.allowList entry"; }
+          message = "services.native.alerts.publicIp requires 'expected' to be a single IPv4 address, normally the first host.network.allow.admin CIDR"; }
       ];
 
       systemd.services.check-public-ip = {
