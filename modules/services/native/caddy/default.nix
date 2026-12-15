@@ -21,7 +21,8 @@
 #    and `whichDomains` options - the primary (first) zone only by default, every zone with
 #    `whichDomains = "all"`. Backends on other machines go in `host.services.native.caddy.proxies`
 #    in `args.enc.yaml` (same fields plus optional `whichDomains`) to keep LAN IPs untracked; the
-#    list is zone-less because sops leaves keys, e.g. `domains.<zone>`, in plaintext.
+#    list is zone-less because sops leaves keys, e.g. `domains.<zone>`, in plaintext. A proxy with
+#    `tokenSecretRef` only passes requests carrying that token as `X-Auth-Token` (caddy_proxy.nix).
 # 4. Pangolin: with `services.oci.newt` on this host, resources target
 #    `https://host.containers.internal:443` and keep their public name end to end, so Caddy must
 #    serve that subdomain on the Pangolin server's zone (see newt.nix's "Blueprints", which asserts
@@ -51,11 +52,28 @@ let
 
   hasProxies = lib.any (zone: proxiesOf zone != [ ]) zones;
 
+  # Env var carrying a proxy token, e.g. `PROXY_TOKEN_MCP_PROXY_TOKEN` for `mcp-proxy/token`
+  proxyTokenVar = ref: "PROXY_TOKEN_" + lib.toUpper (lib.replaceStrings [ "/" "." "-" ] [ "_" "_" "_" ] ref);
+  proxyTokenRefs = lib.unique (lib.filter (r: r != null)
+    (map (p: p.tokenSecretRef) (lib.concatMap proxiesOf zones)));
+  proxyTokenVars = map proxyTokenVar proxyTokenRefs;
+
+  # `X-Auth-Token` gate for `tokenSecretRef`. Fails closed: an empty or missing env var matches
+  # nothing. Not constant-time, which a high-entropy token behind TLS doesn't need.
+  tokenGate = p: lib.optionalString (p.tokenSecretRef != null) (let
+    env = "{env.${proxyTokenVar p.tokenSecretRef}}";
+  in ''
+
+        @${p.subdomain}-noauth not expression `${env} != "" && {header.X-Auth-Token} == ${env}`
+        respond @${p.subdomain}-noauth `{"error":"unauthorized"}` 401'');
+
   # Plain HTTP to the backend, or HTTPS without certificate checks for self-signed LAN appliances
   # - forwardClientIp: `{client_ip}` is the first untrusted hop from the right (trusted_proxies_strict)
+  # - tokenSecretRef: the token stays at Caddy
   reverseProxy = p: let
     upstream = "${lib.optionalString p.tlsSkipVerify "https://"}${p.host}:${toString p.port}";
     directives = lib.optional p.forwardClientIp "header_up X-Forwarded-For {client_ip}"
+      ++ lib.optional (p.tokenSecretRef != null) "header_up -X-Auth-Token"
       ++ lib.optional p.tlsSkipVerify "transport http {\n  tls_insecure_skip_verify\n}";
     indent = s: lib.concatMapStrings (l: "          ${l}\n") (lib.splitString "\n" s);
   in if directives == [ ] then "reverse_proxy ${upstream}"
@@ -82,7 +100,7 @@ let
       @${p.subdomain} host ${p.subdomain}.${zone.name}
       handle @${p.subdomain} {${lib.optionalString p.noStore ''
 
-        header Cache-Control "no-store"''}
+        header Cache-Control "no-store"''}${tokenGate p}
         ${reverseProxy p}
       }
     '') (proxiesOf zone) + ''
@@ -190,14 +208,17 @@ in
       }
     ];
 
-    # One token env var per zone as an EnvironmentFile. Restart, not reload: env vars are only read
-    # at start.
+    # One token env var per zone, plus one per proxy `tokenSecretRef`, as an EnvironmentFile.
+    # Restart, not reload: env vars are only read at start.
     secret.templates."caddy-cloudflare" = {
       filemode = "0400";
       content = lib.concatMapStrings (zone: ''
         ${tokenVar zone}=${config.secret.ref.${zone.cloudflareApiTokenSecretRef}}
-      '') zones;
-      secrets = lib.genAttrs (lib.unique (map (zone: zone.cloudflareApiTokenSecretRef) zones))
+      '') zones + lib.concatMapStrings (ref: ''
+        ${proxyTokenVar ref}=${config.secret.ref.${ref}}
+      '') proxyTokenRefs;
+      secrets = lib.genAttrs
+        (lib.unique (map (zone: zone.cloudflareApiTokenSecretRef) zones ++ proxyTokenRefs))
         (_: { sopsFile = cfg.sopsFile; });
       restartUnits = [ "caddy.service" ];
     };
@@ -241,7 +262,7 @@ in
     system.checks = [
       (pkgs.runCommand "caddy-config-validate" { } ''
         export HOME=$TMPDIR XDG_DATA_HOME=$TMPDIR XDG_CONFIG_HOME=$TMPDIR
-        ${lib.concatMapStrings (v: "export ${v}=0000000000000000000000000000000000000000\n") tokenVars}        sed 's|${config.services.caddy.logDir}|'"$TMPDIR"'|g' ${config.services.caddy.configFile} > Caddyfile
+        ${lib.concatMapStrings (v: "export ${v}=0000000000000000000000000000000000000000\n") (tokenVars ++ proxyTokenVars)}        sed 's|${config.services.caddy.logDir}|'"$TMPDIR"'|g' ${config.services.caddy.configFile} > Caddyfile
         ${lib.getExe config.services.caddy.package} validate --config Caddyfile --adapter caddyfile
         touch $out
       '')

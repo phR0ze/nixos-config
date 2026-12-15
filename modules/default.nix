@@ -579,6 +579,11 @@ in
       services.native.immich.domains = cfg.network.domains;
     })
 
+    # Kept in args: LAN IPs of the Caddy host fronting it
+    (lib.mkIf config.services.native.mcp-proxy.enable {
+      services.native.mcp-proxy.allowFrom = f.getSvcFunc "native.mcp-proxy" cfg.services "allowFrom";
+    })
+
     (lib.mkIf config.services.native.header-logger.enable {
       services.native.header-logger.sopsFile = cfg.sopsFile;
       services.native.header-logger.domains = cfg.network.domains;

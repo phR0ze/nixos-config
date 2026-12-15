@@ -31,6 +31,10 @@ host:
         native:
             caddy:
                 proxies:
+                    - subdomain: ENC[AES256_GCM,data:RjoB,iv:JI2f7tRdVeki7NPImGCBm/uFkJYmviVhHrj9cr5+ZY8=,tag:u6wRbWolWI5FHBd3gPTtIA==,type:str]
+                      host: ENC[AES256_GCM,data:mrjJU/LVBGz4TVAX,iv:TYmJAwbab08Q93t4apSNA5SVzsMP2qLBeqod7q5HWL0=,tag:zMm1YtY+KfqzZpG6o/IrnQ==,type:str]
+                      port: ENC[AES256_GCM,data:IHW/Pg==,iv:VAhWC3Cg62ERwrAhol7zGz6PURCkmU78iL25oEUCgXM=,tag:k6TLwBI8DqPs2shsmUyA+A==,type:int]
+                      tokenSecretRef: ENC[AES256_GCM,data:ZYEzFAG+cztkbmwqTKPy,iv:4UJodBwud3RvqwGgrbB7HYm4bElhVb0Ty6GJcTCKDLE=,tag:ZckZ9cP07YErbDAtuSlaJA==,type:str]
                     - subdomain: ENC[AES256_GCM,data:h9d2upBBkh8=,iv:J+/023hCgSbqDY2O7OXoo2ObXKbGQLkuwTZVM4xVeN8=,tag:VhckpFdw0He/6fDzFg5tmw==,type:str]
                       host: ENC[AES256_GCM,data:K6WqihrX7cOibZY=,iv:d0Rf+ONnG1nY/HnEZpTwfVzCVtaWdG1cwsqaM9KB1AA=,tag:DG6v2Y1kQQ54/CF/kOayhQ==,type:str]
                       port: ENC[AES256_GCM,data:QqI4uA==,iv:l9P9jd4ecqBwdX2gzJFdnlN6Rsk3rDRxfDsV9VNgl8w=,tag:N347iotfxXIppvSdVI06gw==,type:int]
@@ -222,7 +226,7 @@ host:
                                 mcp:
                                     allowAnthropic: ENC[AES256_GCM,data:DbA/cQ==,iv:YBe8V79qfxMO5leXfBmcAHXVJQ0kX/zcAdHeGOVFNYU=,tag:1/7bd3upfBHvWOQEAoOMPQ==,type:bool]
                                     healthCheck:
-                                        path: ENC[AES256_GCM,data:QWB7vsBr5mk=,iv:/rpT+crWB73Pk+prwfkPG4rAp8l/TTVHle5EYvpb4Fw=,tag:+7+yQyKOtoz0ge/tRFzbrA==,type:str]
+                                        enable: ENC[AES256_GCM,data:O71C3L8=,iv:UQ9tpejcahr9FhrhTOyWKm8UbDg9s3FOIuZeVfOljZg=,tag:ZqGtratG4e40DdGCVsIhhA==,type:bool]
                                 nextcloud:
                                     healthCheck:
                                         path: ENC[AES256_GCM,data:jG2Nx4XvrOG+AXg=,iv:AV+klwAS7UB9Rc+iQ5RfKKOc1hIE65Pq4gg5rkUuoYY=,tag:pPpMvn2JjfLZC2932lQeQA==,type:str]
@@ -279,7 +283,7 @@ sops:
             15E/UYdLPOZ/obszZQVoI4bMn2L71YCx0fhNnxV0e0JQRMQlzjvm9Q==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-12-15T17:58:41Z"
-    mac: ENC[AES256_GCM,data:LHMpGjednIh2Fz3nuKeSbSXl8l0ZLN/brHIeB7hRtIcFhQHghaLOS9fJ6kNhyLoeTTnaDlURtwpmgAKRE4pow7odw0kHfQhaCqkUAOxh2dUmBoT+CtiyWJDLVBDVZ9KFxeNLpiTiIIj3+9DYM0WxtyN91U2zxAfO46q4vs594Sk=,iv:NOgHkVPXFpmeXbdiG6GUSpj6JOHa1BNrFY077dBmuBM=,tag:JN730aZmSMYgK7OfiADRYQ==,type:str]
+    lastmodified: "2026-12-15T19:06:32Z"
+    mac: ENC[AES256_GCM,data:Z2S9l2c78sZxeG5w9HFv3ApEtdkl36Zrcptedspi/ILRU8QKWc0g5a9wKVnCdiD3cT4/NWVr6GI788s/nC+G3pqaeuGO5PWYh8ZAvrs7jt1Bgk29KogM9JQSldsAWPeTdlM4SRHrcXGy5+bagm6/Zo+WO60tyGEtrUThcFXAp/M=,iv:egzXsPwNMyztArPqnGDiTAWdLzNKawnBOXC8Ef23gkA=,tag:lgl9aZLPUqojkjNlI0Z7vg==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3

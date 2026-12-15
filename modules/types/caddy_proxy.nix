@@ -54,6 +54,18 @@
       '';
     };
 
+    tokenSecretRef = lib.mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "mcp-proxy/token";
+      description = ''
+        Key within Caddy's `sopsFile` holding a bare token every request must carry as
+        `X-Auth-Token: <token>`; anything else gets 401 from Caddy itself. The header is stripped
+        before the backend. For backends with no auth of their own, e.g. mcp-proxy fronted for a
+        claude.ai custom connector's static request header.
+      '';
+    };
+
     tlsSkipVerify = lib.mkOption {
       type = types.bool;
       default = false;

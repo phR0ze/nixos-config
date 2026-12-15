@@ -20,6 +20,8 @@
 # 2. claude mcp add -s user --transport stdio Roblox_Studio -- roblox-studio-mcp
 # Studio must be running before the client starts. The helper is wrapped in mcp-discover-shim.py,
 # which hides the `server/discover` probe that StudioMCP.exe answers with the wrong protocol version.
+# For remote clients, `services.native.mcp-proxy` serves it over HTTP; this module points its
+# `command` at `roblox-studio-mcp` and `readyCheck` at `roblox-studio-running`.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
@@ -29,6 +31,15 @@ let
   # Hides `server/discover` from StudioMCP.exe, which mishandles it (see the script's header)
   discoverShim = pkgs.writers.writePython3 "mcp-discover-shim" { flakeIgnore = [ "E501" ]; }
     (builtins.readFile ./mcp-discover-shim.py);
+
+  # Exits 0 while Studio (Vinegar's flatpak sandbox) is running
+  studioRunning = pkgs.writeShellApplication {
+    name = "roblox-studio-running";
+    runtimeInputs = [ config.services.flatpak.package pkgs.gawk ];
+    text = ''
+      flatpak ps --columns=application | awk '$1 == "org.vinegarhq.Vinegar" { found = 1 } END { exit !found }'
+    '';
+  };
 
   # Runs inside the running Vinegar sandbox (flatpak enter) to share Studio's wineserver, since each
   # flatpak sandbox has its own /tmp and a fresh one would start a second wineserver on the prefix.
@@ -118,6 +129,11 @@ in
         luau-lsp      # Language server
         lune          # Standalone Luau runtime for scripts
       ] ++ [ studioMcp ];
+
+      services.native.mcp-proxy = {
+        command = lib.mkDefault (lib.getExe studioMcp);
+        readyCheck = lib.mkDefault (lib.getExe studioRunning);
+      };
 
       # Creates the projects folder and installs the pinned Rojo plugin into Vinegar's Studio
       # prefix. The prefix only exists after Studio's first launch, so until then this skips.

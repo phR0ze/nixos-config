@@ -48,9 +48,6 @@
     services.native.firefight.server = {
       enable = true; subdomains = [ "firefight" "firefight-vpn" ];
     };
-    services.native.header-logger = {
-      enable = true; port = 8084; subdomain = "mcp";
-    };
     services.native.jellyfin = {
       enable = true; subdomains = [ "jellyfin" "jellyfin-vpn" ];
     };

@@ -14,6 +14,7 @@
     ./immich
     ./immich-public-proxy
     ./jellyfin.nix
+    ./mcp-proxy
     ./keyd
     ./minecraft
     ./mullvad

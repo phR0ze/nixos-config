@@ -23,10 +23,12 @@
     # Pre-generate thumbnails via tumblerd; run: gen-thumbs /mnt/Data
     apps.media.gen-thumbs.enable = true;
     apps.dev.t3code.enable = true;
-    apps.games.roblox.studio = true;
-    apps.media.blender.enable = true;
     services.native.smb.enable = true;
     services.native.firefight = { client.enable = true; clientUi.enable = false; };
+
+    apps.games.roblox.studio = true;
+    apps.media.blender.enable = true;
+    services.native.mcp-proxy = { enable = true; port = 8085; };
 
     environment.systemPackages = [
       pkgs.thunderbird

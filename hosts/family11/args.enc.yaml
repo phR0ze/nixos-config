@@ -9,6 +9,9 @@ host:
             ip: ENC[AES256_GCM,data:VLEg86ZQms4kGfOifkBS,iv:2cl/nT+nNfe5XvO2R7eDslJW24pPRzbZsy8OiCfFmo4=,tag:9tE8I0SdXOkK3DkeiTmKsg==,type:str]
     services:
         native:
+            mcp-proxy:
+                allowFrom:
+                    - ENC[AES256_GCM,data:S9oEWZWBbKgX3ePJOu8=,iv:DUWISnVM8uQATX3sC0POkTw2G72K3Xc1LuPmnN9d7y4=,tag:aZSwqmvmqi5yp9FRCeENLQ==,type:str]
             smb:
                 entries:
                     - mountPoint: ENC[AES256_GCM,data:/v3jF8n2belz,iv:cYS2u6hamAC+p1nx30QK+bEi9ecFEZRrXB+UVtZSK30=,tag:16Gk9mDhDB4Qi1nldctm/A==,type:str]
@@ -40,7 +43,7 @@ sops:
             XtXkELHuOAp3Af6fshehxXxcK2d+wg+tFG+LcuvJvhu7YcrFyMSbwg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-09-26T18:24:38Z"
-    mac: ENC[AES256_GCM,data:EHPwB+X3kIagBBuaFrNz6qVamI6KNfXFGk0vecbhxjKcr2YwA/g0M4rO4HKqrGnGiZwSyGVJfmMFYhQmwWqz+cEXv7uPk1ucgR/SW8j6egXMnWyshnAHz7vhnkTojchox1MfwJpKvWhUnIUYCLf7nlgxUhdnf971DXvUmp4F8hY=,iv:+u/yrlTnedR0WCFbqx7mXz5kAFtL4JMCamuDVHnG4JE=,tag:bXUiQFnf2QdLyuENvpXgkg==,type:str]
+    lastmodified: "2026-12-15T19:02:14Z"
+    mac: ENC[AES256_GCM,data:E8DQ++TtqOSi/b/jvNX+k4R3/qZWTUZcGKdGZYGR35U0VB3U44lGS6J6XHatsnX0yWFzPNxHQHz8HU2pd/Hb1YRIjwtlkc1eeHwJAXCKk+DB6rDtTA+PmE1VjlLn8a7n0IbSsp5MjuuuMkFltjh+5rMncj4MoD/koAIn7nO0TWw=,iv:1S6XgPN/v+Fy46ceyKnTLuAAPJk6fOThoqD5H+JNpWc=,tag:v110OauW3sblqm1qUOhSQw==,type:str]
     unencrypted_suffix: _unencrypted
-    version: 3.13.1
+    version: 3.13.3

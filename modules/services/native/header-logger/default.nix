@@ -13,15 +13,16 @@
 #    by `whichDomains`. Runs as a `DynamicUser` with `IPAddressAllow = localhost`, so it can only
 #    answer Caddy and can't open connections anywhere else.
 # 2. Requests must carry `Authorization: Bearer <token>` or `X-Auth-Token: <token>`, where
-#    `<token>` is `tokenSecretRef` in the host's secrets (`mcp/token` by default). A match gets
-#    404, anything else 401.
-#    Use a throwaway token, never the one meant for the real server.
+#    `<token>` is `tokenSecretRef` in the host's secrets (`mcp-proxy/token` by default). A match gets
+#    404, anything else 401. It shares the key with mcp-proxy's Caddy gate, so the same connector
+#    works against either.
 # 3. Through Pangolin it's a public resource with SSO left on and `allowAnthropic`, so only
 #    Anthropic's connector ranges skip the login (modules/services/oci/newt.nix "Blueprints").
 #    `GET /healthz` answers 200 without a token for Newt's probe; set the resource's
 #    `healthCheck.path` to it, since an unhealthy target is pulled from Traefik.
-# 4. Remove it after the test: disable it here, set the Pangolin resource to `enabled: false` and
-#    delete it in the dashboard (blueprints never delete resources), and rotate the token.
+# 4. Remove it after the test: disable it here. Keep the Pangolin resource and token if mcp-proxy
+#    takes over the same subdomain; otherwise set the resource to `enabled: false` and delete it in
+#    the dashboard (blueprints never delete resources).
 #
 # ### Verify
 #  systemctl status header-logger
@@ -68,7 +69,7 @@ in
 
       tokenSecretRef = lib.mkOption {
         type = types.str;
-        default = "mcp/token";
+        default = "mcp-proxy/token";
         description = ''
           Key path within `sopsFile` holding the bare token (no `Bearer ` prefix) that requests
           must send as `Authorization: Bearer <token>`.
