@@ -7,8 +7,9 @@
 # - `GET /healthz` answers 200 without a token and isn't logged, for Newt's health probe
 # - Every other request is logged as one JSON line: method, path, socket address, all headers and
 #   up to `BODY_LIMIT` bytes of the body when the token matched
-# - `Authorization` is never logged: only its scheme, length, whether it matches
-#   `Bearer $HEADER_LOGGER_TOKEN` (constant-time) and a short sha256 prefix. Cookie values are
+# - Credential headers are never logged: for `Authorization` (matched against
+#   `Bearer $HEADER_LOGGER_TOKEN`) and `X-Auth-Token` (matched against the bare token) only the
+#   scheme, length, whether it matches (constant-time) and a short sha256 prefix. Cookie values are
 #   dropped too
 # - Replies 404 when the token matched and 401 otherwise, so the two are told apart without the log
 #
@@ -22,10 +23,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BODY_LIMIT = 2048
 TOKEN = os.environ.get("HEADER_LOGGER_TOKEN", "")
-EXPECTED = ("Bearer " + TOKEN).encode()
+# Credential headers, each with the exact value that counts as a match. Never logged verbatim.
+CREDENTIALS = {
+    "authorization": ("auth", ("Bearer " + TOKEN).encode()),
+    "x-auth-token": ("x_auth_token", TOKEN.encode()),
+}
 
 
-def describe_auth(value):
+def describe_credential(value, expected):
     if value is None:
         return {"present": False}
     raw = value.encode("latin-1", "replace")
@@ -34,7 +39,7 @@ def describe_auth(value):
         "present": True,
         "scheme": scheme,
         "length": len(value),
-        "match": bool(TOKEN) and hmac.compare_digest(raw, EXPECTED),
+        "match": bool(TOKEN) and hmac.compare_digest(raw, expected),
         "sha256": hashlib.sha256(raw).hexdigest()[:12],
     }
 
@@ -43,8 +48,8 @@ def safe_headers(headers):
     out = []
     for name, value in headers.items():
         lower = name.lower()
-        if lower == "authorization":
-            value = "<see auth>"
+        if lower in CREDENTIALS:
+            value = "<see " + CREDENTIALS[lower][0] + ">"
         elif lower == "cookie":
             names = [c.split("=", 1)[0].strip() for c in value.split(";")]
             value = "<names: " + ", ".join(names) + ">"
@@ -64,7 +69,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, b"ok\n", "text/plain")
             return
 
-        auth = describe_auth(self.headers.get("Authorization"))
+        creds = {key: describe_credential(self.headers.get(name), expected)
+                 for name, (key, expected) in CREDENTIALS.items()}
+        matched = any(c.get("match") for c in creds.values())
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length > 0 else b""
 
@@ -72,15 +79,15 @@ class Handler(BaseHTTPRequestHandler):
             "method": self.command,
             "path": self.path,
             "client": self.client_address[0],
-            "auth": auth,
+            **creds,
             "headers": safe_headers(self.headers),
             "body_length": len(body),
         }
-        if auth.get("match"):
+        if matched:
             entry["body"] = body[:BODY_LIMIT].decode("utf-8", "replace")
         print(json.dumps(entry), flush=True)
 
-        if auth.get("match"):
+        if matched:
             msg = {"error": "header-logger: authorized, but not an MCP server"}
             self.reply(404, json.dumps(msg).encode(), "application/json")
         else:

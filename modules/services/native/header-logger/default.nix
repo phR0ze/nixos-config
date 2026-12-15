@@ -12,8 +12,9 @@
 # 1. Listens on `127.0.0.1:<port>` only, behind Caddy at `<subdomain>.<zone>` on the zones picked
 #    by `whichDomains`. Runs as a `DynamicUser` with `IPAddressAllow = localhost`, so it can only
 #    answer Caddy and can't open connections anywhere else.
-# 2. Requests must carry `Authorization: Bearer <token>`, where `<token>` is `tokenSecretRef` in
-#    the host's secrets (`mcp/token` by default). A match gets 404, anything else 401.
+# 2. Requests must carry `Authorization: Bearer <token>` or `X-Auth-Token: <token>`, where
+#    `<token>` is `tokenSecretRef` in the host's secrets (`mcp/token` by default). A match gets
+#    404, anything else 401.
 #    Use a throwaway token, never the one meant for the real server.
 # 3. Through Pangolin it's a public resource with SSO left on and `allowAnthropic`, so only
 #    Anthropic's connector ranges skip the login (modules/services/oci/newt.nix "Blueprints").
