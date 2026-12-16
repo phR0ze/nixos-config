@@ -29,6 +29,18 @@ in
           of inaudible dither noise are added too. May keep some soundbars from auto-standby.
         '';
       };
+
+      headroomNodes = lib.mkOption {
+        type = types.listOf types.str;
+        default = [ "~alsa_(input|output).usb-Plantronics_Plantronics_BT300M.*" ];
+        description = ''
+          ALSA node names (`~` prefix for regex) given 1024 frames of extra buffer headroom. Some
+          USB devices, e.g. the Plantronics BT300M (16 kHz mono), underrun endlessly ("snd_pcm_avail
+          after recover: Broken pipe") when a client asks for low latency, as Chromium/Electron
+          always does. The sink then never runs, silently stalling every Web Audio graph on it,
+          which breaks voice input in Electron apps like T3 Code.
+        '';
+      };
     };
   };
 
@@ -58,6 +70,13 @@ in
           "node.pause-on-idle" = false;           # PipeWire: keep feeding it silence when idle
           "dither.noise" = 2;                     # Inaudible noise: digital zeros still idle soundbars
         };
+      }];
+    })
+
+    (lib.mkIf (cfg.enable && cfg.headroomNodes != [ ]) {
+      services.pipewire.wireplumber.extraConfig."50-alsa-headroom"."monitor.alsa.rules" = [{
+        matches = map (name: { "node.name" = name; }) cfg.headroomNodes;
+        actions.update-props."api.alsa.headroom" = 1024;
       }];
     })
 
