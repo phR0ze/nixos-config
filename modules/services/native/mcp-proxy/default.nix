@@ -28,9 +28,10 @@
 # 4. claude.ai connector: `https://mcp.<zone>/mcp`, No sign-in, header `x-auth-token: <token>`.
 #
 # ### Lifecycle
-# With `readyCheck` set, the service waits for it before starting mcp-proxy and stops it once the
-# check fails (polled every 10s), so systemd restarts it and it waits again. That way it follows
-# Studio being opened and closed instead of keeping a dead stdio server.
+# With `readyCheck` set, the service waits for it before starting mcp-proxy. It exits once the
+# check fails or the stdio server dies (polled every 10s; mcp-proxy 0.13.0 keeps running without it
+# and fails every request), so systemd restarts it and it waits again. That way it follows Studio
+# being opened, closed or restarted instead of keeping a dead stdio server.
 #
 # ### Verify
 #  systemctl --user status mcp-proxy
@@ -43,7 +44,7 @@ let
 
   launcher = pkgs.writeShellApplication {
     name = "mcp-proxy-launcher";
-    runtimeInputs = [ pkgs.mcp-proxy pkgs.coreutils ];
+    runtimeInputs = [ pkgs.mcp-proxy pkgs.coreutils pkgs.procps ];
     text = ''
       ready() { ${if cfg.readyCheck == null then "true" else lib.escapeShellArg cfg.readyCheck}; }
 
@@ -55,8 +56,10 @@ let
       pid=$!
       trap 'kill "$pid" 2>/dev/null' EXIT
 
-      while kill -0 "$pid" 2>/dev/null && ready; do sleep 10; done
-      echo "mcp-proxy: stdio server no longer ready or proxy exited, restarting" >&2
+      # mcp-proxy outlives its stdio server and then fails every request, so watch the child too
+      sleep 10
+      while kill -0 "$pid" 2>/dev/null && pgrep -P "$pid" >/dev/null && ready; do sleep 10; done
+      echo "mcp-proxy: proxy or stdio server exited, or no longer ready; restarting" >&2
       exit 1
     '';
   };

@@ -17,11 +17,16 @@
 # `roblox-studio-mcp` runs that helper under Vinegar's Wine as a stdio MCP server:
 # 1. In Studio: Assistant > ... > Manage MCP Servers > Enable Studio as MCP server
 #    (skip Quick connect, it looks for Windows clients)
-# 2. claude mcp add -s user --transport stdio Roblox_Studio -- roblox-studio-mcp
+# 2. With `services.native.mcp-proxy` on this host (it also serves remote clients):
+#      claude mcp add -s user --transport http Roblox_Studio http://127.0.0.1:<port>/mcp
+#    Without it: claude mcp add -s user --transport stdio Roblox_Studio -- roblox-studio-mcp
+#    Not both: each `roblox-studio-mcp` is another StudioMCP.exe client, and several at once have
+#    hung Studio's main thread.
 # Studio must be running before the client starts. The helper is wrapped in mcp-discover-shim.py,
 # which hides the `server/discover` probe that StudioMCP.exe answers with the wrong protocol version.
-# For remote clients, `services.native.mcp-proxy` serves it over HTTP; this module points its
-# `command` at `roblox-studio-mcp` and `readyCheck` at `roblox-studio-running`.
+# It runs in its own systemd scope, so a wineserver it starts doesn't die with its caller.
+# This module points mcp-proxy's `command` at `roblox-studio-mcp` and `readyCheck` at
+# `roblox-studio-running`.
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }:
 let
@@ -32,12 +37,20 @@ let
   discoverShim = pkgs.writers.writePython3 "mcp-discover-shim" { flakeIgnore = [ "E501" ]; }
     (builtins.readFile ./mcp-discover-shim.py);
 
+  # Prints the newest live Vinegar sandbox instance. `flatpak ps` still lists a sandbox whose bwrap
+  # has exited while a leftover process (e.g. a wineserver started in it) holds it open, so keep
+  # only instances whose bwrap pid is alive.
+  studioInstance = ''
+    flatpak ps --columns=instance,pid,application \
+      | awk '$3 == "org.vinegarhq.Vinegar" && system("test -d /proc/" $2) == 0 { i = $1 } END { print i }'
+  '';
+
   # Exits 0 while Studio (Vinegar's flatpak sandbox) is running
   studioRunning = pkgs.writeShellApplication {
     name = "roblox-studio-running";
     runtimeInputs = [ config.services.flatpak.package pkgs.gawk ];
     text = ''
-      flatpak ps --columns=application | awk '$1 == "org.vinegarhq.Vinegar" { found = 1 } END { exit !found }'
+      [ -n "$(${studioInstance})" ]
     '';
   };
 
@@ -45,12 +58,12 @@ let
   # flatpak sandbox has its own /tmp and a fresh one would start a second wineserver on the prefix.
   studioMcp = pkgs.writeShellApplication {
     name = "roblox-studio-mcp";
-    runtimeInputs = [ config.services.flatpak.package pkgs.gawk ];
+    runtimeInputs = [ config.services.flatpak.package pkgs.gawk pkgs.systemd ];
     text = ''
       app=org.vinegarhq.Vinegar
       data="$HOME/.var/app/$app/data/vinegar"
 
-      instance=$(flatpak ps --columns=instance,application | awk -v a="$app" '$2 == a { print $1; exit }')
+      instance=$(${studioInstance})
       if [ -z "$instance" ]; then
         echo "roblox-studio-mcp: Roblox Studio isn't running, start it first" >&2
         exit 1
@@ -66,10 +79,14 @@ let
         exit 1
       fi
 
-      exec ${discoverShim} flatpak enter "$instance" env \
-        WINEPREFIX="$data/prefixes/studio" \
-        WINEDEBUG=-all \
-        "$data/kombucha/bin/wine" "$exe"
+      # Own transient scope: a wineserver started here outlives this helper and serves Studio too,
+      # so it must not land in the caller's cgroup, where restarting e.g. mcp-proxy kills Studio.
+      # The scope keeps this process in place, so the caller still owns its stdio.
+      exec systemd-run --user --scope --collect --quiet --unit="roblox-studio-mcp-$$" -- \
+        ${discoverShim} flatpak enter "$instance" env \
+          WINEPREFIX="$data/prefixes/studio" \
+          WINEDEBUG=-all \
+          "$data/kombucha/bin/wine" "$exe"
     '';
   };
 
