@@ -1,4 +1,4 @@
-feat(threads): add "Clear thread" to the thread menu
+feat(threads): add "Clear thread" to the thread menu and a shortcut
 
 Reset a thread's conversation in place, without asking first: rewind it to before its first message
 without restoring files, which starts a fresh provider session, then stop its pull request watches,
@@ -6,6 +6,9 @@ whose wakes would reach an agent without the context. The thread keeps its name,
 model, linked pull requests and issues, and place in the sidebar. Unavailable while the thread or
 its background work runs, before it has a conversation, and for forks and imports, whose start is
 the history they inherited.
+
+`thread.clear` does the same for the open thread from the keyboard, once per press. No default key:
+bind it in Settings -> Keybindings or keybindings.json.
 
 On the server, for a conversation rolled back to its start:
 - The first message to Claude starts a fresh session, as with `/clear`. A late update from the
@@ -330,7 +333,7 @@ index 9ae34e48..9d83b5b9 100644
  export function turnItemsSinceContextBoundary(
    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
 diff --git a/apps/web/src/components/CommandPaletteThreadActions.tsx b/apps/web/src/components/CommandPaletteThreadActions.tsx
-index 80e02130..94e90016 100644
+index 80e02130..82784c79 100644
 --- a/apps/web/src/components/CommandPaletteThreadActions.tsx
 +++ b/apps/web/src/components/CommandPaletteThreadActions.tsx
 @@ -4,6 +4,7 @@ import {
@@ -349,6 +352,14 @@ index 80e02130..94e90016 100644
    folder: FolderIcon,
    "folder-plus": FolderPlusIcon,
    "git-branch": GitBranchIcon,
+@@ -56,6 +58,7 @@ const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+   pin: "thread.pin",
+   unpin: "thread.pin",
+   "regenerate-title": "thread.regenerateTitle",
++  clear: "thread.clear",
+ };
+ 
+ /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
 index e7be34d7..ee983b93 100644
 --- a/apps/web/src/components/Sidebar.tsx
@@ -398,6 +409,47 @@ index e7be34d7..ee983b93 100644
            case "archive": {
              if (confirmThreadArchive) {
                const confirmed = await settlePromise(() =>
+diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
+index fb28a051..2af33f2e 100644
+--- a/apps/web/src/components/chat/useThreadLifecycle.tsx
++++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
+@@ -194,7 +194,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+   const messages = useMessages();
+   const navigate = useNavigate();
+   const router = useRouter();
+-  const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
++  const { settleThread, pinThread, confirmAndUnpinThread, clearThread } = useThreadActions();
+   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+   const switchGitRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
+@@ -737,6 +737,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+         ),
+       );
+     },
++    "thread.clear": ({ event }) => {
++      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
++      if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
++      // Clearing asks nothing first, so a held key must not run it again.
++      if (event.repeat) return;
++      void clearThread(activeThreadRef).then(
++        toastThreadActionFailure(m(msg("Failed to clear thread"))),
++      );
++    },
+     "thread.regenerateTitle": () => {
+       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index 5c178edf..79cf5646 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -520,6 +520,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "thread.settle": msg("Thread: Settle"),
+   "thread.pin": msg("Thread: Pin"),
+   "thread.rename": msg("Thread: Rename"),
++  "thread.clear": msg("Thread: Clear"),
+   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
+   "thread.undo": msg("Thread: Undo"),
+ };
 diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
 index d73a50f7..e8297ab1 100644
 --- a/apps/web/src/components/threadActionMenu.logic.test.ts
@@ -878,3 +930,27 @@ index 00000000..a634e247
 +    unmount();
 +  }
 +}
+diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
+index 6682f598..0919290f 100644
+--- a/docs/user/keybindings.md
++++ b/docs/user/keybindings.md
+@@ -82,6 +82,7 @@ The last matching rule in `keybindings.json` wins, even across different command
+ 
+ - `thread.stop`: Interrupts the running turn (unbound by default).
+ - `thread.rename`: Renames the open thread in a dialog, wherever focus is (unbound by default). Bind it with `!terminalFocus` to leave the key to terminal programs.
++- `thread.clear`: Clears the open thread's conversation in place, as "Clear thread" in its menu does, without asking first (unbound by default). Does nothing while a key is held down.
+ - `thread.jumpWorking.1`–`thread.jumpWorking.9`: Open the first nine threads of the sidebar's Working section, collapsed or not (unbound by default).
+ - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+ - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index 779c54c6..5adb3945 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -59,6 +59,7 @@ const THREAD_KEYBINDING_COMMANDS = [
+   "thread.settle",
+   "thread.pin",
+   "thread.rename",
++  "thread.clear",
+   "thread.regenerateTitle",
+   "thread.undo",
+   ...THREAD_JUMP_KEYBINDING_COMMANDS,

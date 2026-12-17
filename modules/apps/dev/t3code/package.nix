@@ -67,7 +67,8 @@
 #   stopped), without confirmation, but keeps its name, project, branch, files and linked PRs/issues
 #   (apps/web/src/lib/clearThread.ts). On the server, the next message starts Claude as `/clear` does
 #   (contextBoundary.ts) and is the start that rewinding with files goes back to
-#   (CheckpointRollbackService.ts)
+#   (CheckpointRollbackService.ts). Also the `thread.clear` keybinding command, clearing the open
+#   thread (apps/web/src/components/chat/useThreadLifecycle.tsx)
 #
 # ### Dropping the vendored copy
 # Once the pinned nixpkgs-unstable has t3code >= the version in unwrapped.nix, the vendored files

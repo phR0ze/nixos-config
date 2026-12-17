@@ -105,6 +105,10 @@
 # terminal: opening another terminal, as a tab in the right panel or in the drawer, moves from it to
 # Ctrl+Shift+T, which still reopens the last closed panel tab outside terminals. Those two must be
 # told apart by `terminalFocus`, the reopen handler doesn't know `rightPanelFocus` and both would run.
+# Ctrl+Shift+C clears the open thread's conversation without asking (`thread.clear`, from patch
+# 0016) outside terminals, where it still copies; spelled `mod+`, it replaces upstream's rule copying
+# the thread's reference (its PR link, or a link that pastes as a thread chip), which moves to
+# Ctrl+Alt+C.
 # Ctrl+Q (hold or press twice to quit) is hardcoded in the desktop app, not a rule here; patch 0011
 # passes it to a focused terminal's program, such as Vim, and it still quits from anywhere else.
 # Rebinding one of these keys in the app lasts until the next activation or login.
@@ -427,10 +431,15 @@ in
           { key = "ctrl+arrowright"; command = "rightPanel.nextTab"; when = tabKeysWhen; }
           # Command added by patches/0006-feat-thread-rename-shortcut.patch
           { key = "f2"; command = "thread.rename"; when = "!terminalFocus"; }
+          # Command added by patches/0016-feat-thread-clear.patch, replacing upstream's
+          # `thread.copyReference` on this key
+          { key = "mod+shift+c"; command = "thread.clear"; when = "!terminalFocus"; }
           # Upstream commands. Spelled `mod+` so the merge replaces T3 Code's own rules for these keys
           { key = "mod+n"; command = "chat.new"; when = "!terminalFocus"; }
           { key = "mod+shift+t"; command = "terminal.new"; when = "terminalFocus"; }
           { key = "mod+shift+t"; command = "view.reopenClosed"; when = "!terminalFocus"; }
+          # Moved off Ctrl+Shift+C, which `thread.clear` takes
+          { key = "ctrl+alt+c"; command = "thread.copyReference"; when = "!terminalFocus"; }
         ]
         # Commands added by patches/0010-feat-thread-jump-working.patch
         ++ map (n: {
