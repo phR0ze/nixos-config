@@ -9,6 +9,7 @@
     ./kodi
     ./obs
     ./qview
+    ./satty
     ./smplayer
     ./tinymediamanager
     ./xnviewmp

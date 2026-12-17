@@ -57,15 +57,11 @@ let
             <property name="&lt;Alt&gt;&lt;Super&gt;s" type="empty"/>
           </property>
           <property name="custom" type="empty">
-            <property name="&lt;Alt&gt;Print" type="string" value="xfce4-screenshooter -w"/>
             <property name="&lt;Super&gt;r" type="string" value="${cfg.appFinderCmd}">
               <property name="startup-notify" type="bool" value="true"/>
             </property>
-            <property name="Print" type="string" value="xfce4-screenshooter"/>
-            <property name="&lt;Shift&gt;Print" type="string" value="xfce4-screenshooter -r"/>
             <property name="&lt;Super&gt;d" type="string" value="xfce4-display-settings --minimal"/>
             <property name="XF86Display" type="string" value="xfce4-display-settings --minimal"/>
-            <property name="&lt;Super&gt;p" type="string" value="xfce4-screenshooter"/>
             <property name="override" type="bool" value="true"/>
             <property name="&lt;Super&gt;t" type="string" value="wezterm"/>
             <property name="&lt;Super&gt;f" type="string" value="thunar"/>
@@ -239,7 +235,9 @@ in
         example = { "<Super>s" = "jarvis stop"; };
         description = ''
           Extra application shortcuts other modules add, as a key (unescaped, e.g. `<Super>s`) to
-          command map. Don't reuse a key already bound above: xfconf would keep only one of them.
+          command map. Don't reuse a key hard-coded in the XML: xfconf would keep only one of them.
+          The screenshot keys are set here with `mkDefault` so a module can override them, and two
+          modules setting the same key at normal priority fail evaluation.
         '';
       };
       appMenuKey = lib.mkOption {
@@ -258,6 +256,14 @@ in
   # Install the generated xml file
   config = lib.mkIf xfce.enable {
     files.all.".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml".copy = xmlfile;
+
+    # Screenshot keys default to xfce4-screenshooter; apps.media.satty overrides them
+    system.desktop.xfce.shortcuts.commands = lib.mapAttrs (_: lib.mkDefault) {
+      "Print" = "xfce4-screenshooter";
+      "<Shift>Print" = "xfce4-screenshooter -r";
+      "<Alt>Print" = "xfce4-screenshooter -w";
+      "<Super>p" = "xfce4-screenshooter";
+    };
   };
 
 }

@@ -67,6 +67,7 @@ in
       devices.network.networkManager.enable = true; # Enable network manager
 
       apps.media.qview.enable = true;               # Simple image viewer with webp support
+      apps.media.satty.enable = true;               # Screenshot annotation on the Print keys
       apps.media.smplayer.enable = true;            # UI wrapper around mplayer with click to pause
       apps.system.devilspie2.enable = true;         # Lua scripted window rules for X11
       apps.system.hardinfo.enable = true;           # A system information and benchmark tool
