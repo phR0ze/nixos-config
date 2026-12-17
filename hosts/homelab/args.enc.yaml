@@ -122,8 +122,12 @@ host:
                 dnsRewrites:
                     - domain: ENC[AES256_GCM,data:GUoYjHfhERn4X31+3az+DDun,iv:eaTHaRqCrERHYKudcl4dhDc44hYoAF5yz1NOkuipZyE=,tag:0TjumKZyR8fQdJaIkaQdjg==,type:str]
                       answer: ENC[AES256_GCM,data:Ht8ASi6Np9JYsFg=,iv:dczNzFWuFlg+90ZcyptiGtwCIS1UL39FeP/IBbUeIC8=,tag:Z3shPHRW59UKRXmUUxZQWw==,type:str]
-                    - domain: ENC[AES256_GCM,data:ASamiOFTSPstIgnctbBjObzQUuo+10o=,iv:YqQzdaYyi84cUwwO8ltl8MloICHq8wLeSh/2D13aJeA=,tag:ELesafW0yE90DhyKWySLJg==,type:str]
+                    - domain: ENC[AES256_GCM,data:Evf0XH5mT1LN7DfvrL5hkbCrKCBG,iv:4sYzwnfMyKGEeRh3T4qeYx+phMvMrbfoQovXXBsewy4=,tag:41AnQxTDEq5fPoy3bnCcHA==,type:str]
+                      answer: ENC[AES256_GCM,data:Nd8AifGontbAg6o=,iv:zhviNQuCelP56tDbPDDvA5Zz9IsvTpLznFl9O6exM8o=,tag:d4zVdFdX5daaDENjJousRw==,type:str]
+                    - domain: ENC[AES256_GCM,data:0tdYCbcSxurdDvEaKVBB6LnjuW6RU0YNjw==,iv:Btiv+DPiPriEv+J1bK56r2qa+lhCP8wvb96+jrbfcdA=,tag:FlfOhMuzkFyuc31pAnq3oQ==,type:str]
                       answer: ENC[AES256_GCM,data:ne+0Gzrxbdy+8ZU=,iv:rsUsT4afz1UPIv3XUorNz6fkLXOWCDDpZJVUeaDM1Eg=,tag:gKxqrkuykYTqWpTTGfghPw==,type:str]
+                    - domain: ENC[AES256_GCM,data:BL4+aVJQiYWPixFaMKP3VQb/kNkypQ==,iv:ZAeV2iT1EBWVMCsym0IB2GTtu0fB71Yz+Q5xQ+WyzdI=,tag:urr/RwmSJSngJ9pZe/VAAw==,type:str]
+                      answer: ENC[AES256_GCM,data:7+liVagyHZwYeXad,iv:bQKTr1EXcufHK8Xmeha6/Z+bNjVFz7dcfS5ofE5wZTs=,tag:UPzk+TzG0Ljj+xPeDAZQfw==,type:str]
                     - domain: ENC[AES256_GCM,data:/MzuZ9CONStn5ZgH/EZqonpi/EA=,iv:XR4SRSO7CPdAObt/BLHj2EqE0C5mjhDP9NMZALcrFao=,tag:o4IYuInsWHGLbgWj5/GG9Q==,type:str]
                       answer: ENC[AES256_GCM,data:oA==,iv:a8ni3yx+pvXsc5QohGmcthVmoGcC00Mn06mpHyHdGeo=,tag:z7ep55/TYIXxN7gKBFdjTA==,type:str]
                 clients:
@@ -283,7 +287,7 @@ sops:
             15E/UYdLPOZ/obszZQVoI4bMn2L71YCx0fhNnxV0e0JQRMQlzjvm9Q==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-12-15T19:06:32Z"
-    mac: ENC[AES256_GCM,data:Z2S9l2c78sZxeG5w9HFv3ApEtdkl36Zrcptedspi/ILRU8QKWc0g5a9wKVnCdiD3cT4/NWVr6GI788s/nC+G3pqaeuGO5PWYh8ZAvrs7jt1Bgk29KogM9JQSldsAWPeTdlM4SRHrcXGy5+bagm6/Zo+WO60tyGEtrUThcFXAp/M=,iv:egzXsPwNMyztArPqnGDiTAWdLzNKawnBOXC8Ef23gkA=,tag:lgl9aZLPUqojkjNlI0Z7vg==,type:str]
+    lastmodified: "2026-12-17T22:34:27Z"
+    mac: ENC[AES256_GCM,data:O0BTsd/0tjcCDAIpZaMpmrlp+DaQxeRKs0nKy0O0e+aNLkGs3X/ovknW6mLqv8Z+h/F1kHKaODrLpMq7YxzDBypbhDnu25Ec2ndZUTtAApOgmVt1/VFHqv+9ULOopVyMcBnkc/u8peToL6yS2uUJ6UwbyGrinIktQRZjSRy17/c=,iv:+fZohluglCUZR0gy1Mys6zQF1wVWS6mQU9Ve2M5YUzY=,tag:EHrdJOMCXPR9Rov+K3dQ8Q==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3
