@@ -28,6 +28,7 @@
       badgerPluginVersion = "v1.8.0";
       crowdsecPluginVersion = "v1.8.4";
       webdavSubdomains = [ "nextcloud" "nextcloud-vpn" ]; # homelab's Nextcloud, see crowdsecAppsecExclusionsText
+      mcpSubdomains = [ "mcp" ];                          # homelab's mcp-proxy for family11's Roblox Studio
     };
     apps.security.oversight.enable = true;
   };

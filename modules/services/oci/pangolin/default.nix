@@ -624,6 +624,14 @@ let
   #   signal: a malicious PUT (e.g. a webshell upload) carries a body that trips CRS's attack-
   #   category rules, which still ban on one hit, and the in-band virtual patches still apply.
   #   Other methods (TRACE, DEBUG, WebDAV's PROPFIND/MOVE, ...) still score everywhere but WebDAV.
+  # - All out-of-band CRS (tag OWASP_CRS) for MCP on `mcpSubdomains`, `POST /mcp` only. Its
+  #   JSON-RPC bodies carry tool arguments such as source code (e.g. Roblox Studio's Luau), which
+  #   CRS scores as RCE/SQLi. claude.ai connectors call from a pool of Anthropic egress IPs, so
+  #   every tool call banned another one: 84 IPs in `160.79.106.0/24` in two days, failing about
+  #   3 in 4 calls (hosts/vps1, 2026-12-16). The exclusion can't be limited to Anthropic's ranges:
+  #   AppSec sees Traefik's address, not the client's. Pangolin's SSO (bypassed only for
+  #   `allowAnthropic` CIDRs), the backend's own credential and the in-band virtual patches still
+  #   apply.
   # - All out-of-band CRS (tag OWASP_CRS) for WebDAV on `webdavSubdomains` (e.g. Nextcloud),
   #   `/remote.php/dav/` only. Its methods (PROPFIND, REPORT, MOVE, ...) are outside CRS's method
   #   policy (911100), and its bodies are XML or file contents that CRS, given Nextcloud's
@@ -668,10 +676,17 @@ let
   + lib.optionalString (webdavHosts != [ ]) (lib.concatMapStrings (l: "  ${l}\n") (lib.splitString "\n" ''
     - filter: IsOutBand == true && req.Host in ${builtins.toJSON webdavHosts} && req.URL.Path startsWith "/remote.php/dav/"
       apply:
+        - RemoveOutBandRuleByTag("OWASP_CRS")''))
+  + lib.optionalString (mcpHosts != [ ]) (lib.concatMapStrings (l: "  ${l}\n") (lib.splitString "\n" ''
+    - filter: IsOutBand == true && req.Host in ${builtins.toJSON mcpHosts} && req.Method == "POST" && req.URL.Path == "/mcp"
+      apply:
         - RemoveOutBandRuleByTag("OWASP_CRS")''));
 
   # Every `webdavSubdomains` entry on every zone
   webdavHosts = lib.concatMap (zone: map (sub: "${sub}.${zone}") cfg.webdavSubdomains) cfg.domains;
+
+  # Every `mcpSubdomains` entry on every zone
+  mcpHosts = lib.concatMap (zone: map (sub: "${sub}.${zone}") cfg.mcpSubdomains) cfg.domains;
 
   # Bans repeated lone CRS hits, which the host LAPI's profiles no longer ban on their own (see
   # services.native.crowdsec's profiles): 3 different URLs (query string ignored) from one IP
@@ -881,6 +896,18 @@ in
       type = types.listOf types.str;
       default = [ ];
       example = [ "nextcloud" "nextcloud-vpn" ];
+    };
+
+    mcpSubdomains = lib.mkOption {
+      description = ''
+        Subdomains, on every zone in `domains`, whose MCP endpoint (`POST /mcp`) skips out-of-band
+        CRS, which tool arguments such as source code trip by design, see
+        crowdsecAppsecExclusionsText. In-band virtual patches still apply. The backend must check
+        its own credential. Subdomains only, so the zones stay out of tracked files.
+      '';
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "mcp" ];
     };
 
     sopsFile = lib.mkOption {
