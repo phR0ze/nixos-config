@@ -26,7 +26,11 @@
     apps.network.rustdesk.autostart = false;
 
     apps.dev.opencode.enable = true;
-    apps.dev.t3code = { enable = true; devices.enable = true; };
+    apps.dev.t3code = {
+      enable = true;
+      devices.enable = true;
+      sharing.linkedEnvironments.enable = true;
+    };
     apps.dev.claude.oauthToken.enable = false;
     apps.dev.claude.jarvis.enable = true;
 

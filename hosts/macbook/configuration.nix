@@ -88,7 +88,7 @@ in
     virtualization.qemu.host.enable = true;
 
     apps.media.obs.enable = true;
-    apps.dev.t3code.enable = true;
+    apps.dev.t3code = { enable = true; sharing.linkedEnvironments.enable = true; };
     apps.dev.claude.oauthToken.enable = false;
     apps.dev.hermes.enable = true;
     apps.network.rustdesk.autostart = false;

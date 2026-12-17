@@ -22,7 +22,7 @@
 
     # Pre-generate thumbnails via tumblerd; run: gen-thumbs /mnt/Data
     apps.media.gen-thumbs.enable = true;
-    apps.dev.t3code.enable = true;
+    apps.dev.t3code = { enable = true; sharing.linkedEnvironments.enable = true; };
     services.native.smb.enable = true;
     services.native.firefight = { client.enable = true; clientUi.enable = false; };
 
