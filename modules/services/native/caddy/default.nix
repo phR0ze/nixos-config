@@ -27,7 +27,8 @@
 #    `https://host.containers.internal:443` and keep their public name end to end, so Caddy must
 #    serve that subdomain on the Pangolin server's zone (see newt.nix's "Blueprints", which asserts
 #    it). Each enabled Newt instance's IP is added to `trustedProxies` automatically by
-#    `modules/default.nix`.
+#    `modules/default.nix`, and to `restrictedSources` with the names it publishes, so it can't
+#    reach any other hostname Caddy serves.
 # 5. DNS-01 checks use Cloudflare's resolvers because AdGuard's `*.<primary zone>` rewrite would hide
 #    the `_acme-challenge` TXT record.
 # --------------------------------------------------------------------------------------------------
@@ -79,6 +80,20 @@ let
   in if directives == [ ] then "reverse_proxy ${upstream}"
     else "reverse_proxy ${upstream} {\n${lib.concatMapStrings indent directives}        }";
 
+  # Abort any request from a `restrictedSources` entry's connection IP (`remote_ip`, not the
+  # forwarded `client_ip`) for a host it isn't allowed. Listed first, so it wins over the proxies:
+  # `handle` blocks with non-path matchers keep their order and only the first match runs.
+  sourceGuard = i: src: let m = "restricted-source-${toString i}"; in ''
+    @${m} {
+      remote_ip ${lib.concatStringsSep " " src.from}
+      ${lib.optionalString (src.hosts != [ ]) "not host ${lib.concatStringsSep " " src.hosts}"}
+    }
+    handle @${m} {
+      abort
+    }
+  '';
+  sourceGuards = lib.concatStrings (lib.imap0 sourceGuard cfg.restrictedSources);
+
   # One `*.<zone>` site per zone with only that zone's proxies, each with its own wildcard
   # certificate requested with that zone's own token
   wildcardSite = zone: lib.nameValuePair "*.${zone.name}" {
@@ -96,7 +111,8 @@ let
         ?Referrer-Policy "strict-origin-when-cross-origin"
         -Server
       }
-    '' + lib.concatMapStringsSep "\n" (p: ''
+
+    '' + sourceGuards + lib.concatMapStringsSep "\n" (p: ''
       @${p.subdomain} host ${p.subdomain}.${zone.name}
       handle @${p.subdomain} {${lib.optionalString p.noStore ''
 
@@ -187,6 +203,29 @@ in
         description = ''
           Upstream proxy IPs/CIDRs (e.g. Pangolin's Newt) whose `X-Forwarded-For` is trusted, so
           backends see real client IPs. Forwarded from `host.services.native.caddy.trustedProxies`.
+        '';
+      };
+
+      restrictedSources = lib.mkOption {
+        type = listOf (submodule {
+          options = {
+            from = lib.mkOption {
+              type = listOf str;
+              description = "Connection source IPs/CIDRs, matched on the real peer, not `X-Forwarded-For`";
+            };
+            hosts = lib.mkOption {
+              type = listOf str;
+              default = [ ];
+              description = "Hostnames these sources may request; empty allows none";
+            };
+          };
+        });
+        default = [ ];
+        example = [{ from = [ "10.89.120.2/32" ]; hosts = [ "vault.example.com" ]; }];
+        description = ''
+          Sources limited to a hostname allowlist: any other request from them is aborted (connection
+          closed, no response). Filled in per Newt instance by `modules/default.nix`, so a Pangolin
+          client or server can only reach the names that instance publishes.
         '';
       };
     };

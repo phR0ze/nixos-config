@@ -564,11 +564,23 @@ in
 
     # Each Newt instance reaches Caddy from its fixed container IP (see
     # modules/services/oci/newt.nix), so trust the X-Forwarded-For it carries from Pangolin's
-    # Traefik. Enabled instances only. Merges with any args-supplied list.
-    (lib.mkIf (config.services.native.caddy.enable && config.services.oci.newt.enable) {
-      services.native.caddy.trustedProxies = lib.mapAttrsToList (_: inst: "${inst.ip}/32")
-        (lib.filterAttrs (_: inst: inst.enable && inst.ip != null) config.services.oci.newt.instances);
-    })
+    # Traefik, and only let it reach the Caddy names it publishes (its enabled port-443 resources):
+    # every resource shares the same target, so without this a client or a compromised Pangolin
+    # server could ask for any other hostname. Enabled instances only. Merges with any args-supplied
+    # trustedProxies.
+    (lib.mkIf (config.services.native.caddy.enable && config.services.oci.newt.enable) (
+      let
+        instances = lib.attrValues (lib.filterAttrs (_: inst: inst.enable && inst.ip != null)
+          config.services.oci.newt.instances);
+      in {
+        services.native.caddy.trustedProxies = map (inst: "${inst.ip}/32") instances;
+        services.native.caddy.restrictedSources = map (inst: {
+          from = [ "${inst.ip}/32" ];
+          hosts = lib.unique (map (res: "${res.subdomain}.${inst.pangolin.domain}")
+            (lib.filter (res: res.enabled && res.port == 443) (lib.attrValues inst.pangolin.resources)));
+        }) instances;
+      }
+    ))
 
     (lib.mkIf config.services.native.vaultwarden.enable {
       services.native.vaultwarden.sopsFile = cfg.sopsFile;

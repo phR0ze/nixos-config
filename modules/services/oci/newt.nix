@@ -52,7 +52,9 @@
 #   handshake without a name it has a cert for (`tls: internal error`), `default_sni` or not.
 # Blueprints (below) set all of this up.
 # Each instance's container `ip` is added to Caddy's `trustedProxies` (modules/default.nix), so
-# backends see real client IPs from `X-Forwarded-For`.
+# backends see real client IPs from `X-Forwarded-For`, and to its `restrictedSources` with the
+# names of the instance's enabled port-443 `pangolin.resources`: Caddy aborts any other hostname
+# from that IP, so a dashboard-made resource (or a client asking for another name) gets nothing.
 #
 # ### Private resources
 # `allowClients` lets Pangolin clients (CLI/desktop) reach this site's private (ZTNA) resources,
