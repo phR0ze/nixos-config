@@ -122,10 +122,16 @@ host:
                 dnsRewrites:
                     - domain: ENC[AES256_GCM,data:GUoYjHfhERn4X31+3az+DDun,iv:eaTHaRqCrERHYKudcl4dhDc44hYoAF5yz1NOkuipZyE=,tag:0TjumKZyR8fQdJaIkaQdjg==,type:str]
                       answer: ENC[AES256_GCM,data:Ht8ASi6Np9JYsFg=,iv:dczNzFWuFlg+90ZcyptiGtwCIS1UL39FeP/IBbUeIC8=,tag:Z3shPHRW59UKRXmUUxZQWw==,type:str]
+                    - domain: ENC[AES256_GCM,data:JF33279ViypExuEgDYU73EM7rA==,iv:ar/d9gbpuyZFA+09+gPuQHQDMKcUTX/OFDbKW/u6QUs=,tag:lipBe7rfnfxfjk3nivin1A==,type:str]
+                      answer: ENC[AES256_GCM,data:Nd8AifGontbAg6o=,iv:zhviNQuCelP56tDbPDDvA5Zz9IsvTpLznFl9O6exM8o=,tag:d4zVdFdX5daaDENjJousRw==,type:str]
                     - domain: ENC[AES256_GCM,data:Evf0XH5mT1LN7DfvrL5hkbCrKCBG,iv:4sYzwnfMyKGEeRh3T4qeYx+phMvMrbfoQovXXBsewy4=,tag:41AnQxTDEq5fPoy3bnCcHA==,type:str]
                       answer: ENC[AES256_GCM,data:Nd8AifGontbAg6o=,iv:zhviNQuCelP56tDbPDDvA5Zz9IsvTpLznFl9O6exM8o=,tag:d4zVdFdX5daaDENjJousRw==,type:str]
+                    - domain: ENC[AES256_GCM,data:KUp4xkdj1/x8O4MralMwF6dB59MtzyWq,iv:y6poKHxJU2Wbwi0yjhYUGfYPjghoSUswot19QG+m78Y=,tag:H3kL/waFU2SXK7DSjh97pA==,type:str]
+                      answer: ENC[AES256_GCM,data:ne+0Gzrxbdy+8ZU=,iv:rsUsT4afz1UPIv3XUorNz6fkLXOWCDDpZJVUeaDM1Eg=,tag:gKxqrkuykYTqWpTTGfghPw==,type:str]
                     - domain: ENC[AES256_GCM,data:W3n4dV4AlEoI74N18qx5PMz0R9OJeQiLqhQ=,iv:nk7WdJQC+ePfOUR1oxkEBabYy9pnOJJ27s4Gu370eDY=,tag:2Km/RLtNCkJ3eQajdNGZqQ==,type:str]
                       answer: ENC[AES256_GCM,data:ne+0Gzrxbdy+8ZU=,iv:rsUsT4afz1UPIv3XUorNz6fkLXOWCDDpZJVUeaDM1Eg=,tag:gKxqrkuykYTqWpTTGfghPw==,type:str]
+                    - domain: ENC[AES256_GCM,data:F9VeFf+hddIS3Ewe11Nlkn38oIc=,iv:RZtWiUJBUBRE06f1zMiWlydyJfqP4QGGO6l6Px2y15k=,tag:R4tKM2/GtHoRxVbcuY1CtQ==,type:str]
+                      answer: ENC[AES256_GCM,data:7+liVagyHZwYeXad,iv:bQKTr1EXcufHK8Xmeha6/Z+bNjVFz7dcfS5ofE5wZTs=,tag:UPzk+TzG0Ljj+xPeDAZQfw==,type:str]
                     - domain: ENC[AES256_GCM,data:BL4+aVJQiYWPixFaMKP3VQb/kNkypQ==,iv:ZAeV2iT1EBWVMCsym0IB2GTtu0fB71Yz+Q5xQ+WyzdI=,tag:urr/RwmSJSngJ9pZe/VAAw==,type:str]
                       answer: ENC[AES256_GCM,data:7+liVagyHZwYeXad,iv:bQKTr1EXcufHK8Xmeha6/Z+bNjVFz7dcfS5ofE5wZTs=,tag:UPzk+TzG0Ljj+xPeDAZQfw==,type:str]
                     - domain: ENC[AES256_GCM,data:/MzuZ9CONStn5ZgH/EZqonpi/EA=,iv:XR4SRSO7CPdAObt/BLHj2EqE0C5mjhDP9NMZALcrFao=,tag:o4IYuInsWHGLbgWj5/GG9Q==,type:str]
@@ -287,7 +293,7 @@ sops:
             15E/UYdLPOZ/obszZQVoI4bMn2L71YCx0fhNnxV0e0JQRMQlzjvm9Q==
             -----END AGE ENCRYPTED FILE-----
           recipient: age12hd2w2xuh70a0yrz72v79p6x8juajcn2ntt26enrm5utkjgueq0qxzdy3w
-    lastmodified: "2026-12-17T22:44:44Z"
-    mac: ENC[AES256_GCM,data:vPmbyhpcgI5LtzCz0GwrZPu4jnGhE84Z979vJRf8lyobdOhzpttOJoTrgzBFTB0D0+IVQRriRvE82IkWuFlrnwv8/zTcpFQ4qiiM4Tb3R/5yLQx0kJz+06IQoRLxgIW5xdnyUmREWQTbGOgDsca5FWWwmmw3ESVqxJV/FNkXOnI=,iv:+GosQYbgoINrLYFNbOkLuySi9a8BbfZhMZ3bUHmUS2s=,tag:by7qjegLYmc6/V4N+oWjEg==,type:str]
+    lastmodified: "2026-12-17T23:02:13Z"
+    mac: ENC[AES256_GCM,data:ZojFMvEO0C0K4h2Gq2bjR7S7gzf2Kj5lP+pnNBGtpeaylYl0OaBfD6WG6vcdh1ZFNPb0BH4tOzbgEjTtN0L91OkQZtHbUbFPNcqI47VeQD1AEVTUCB2SSDaTomRaktU5AKXjiHGjjLaEJ8muvcICOKVk617vabGqY0U/lZbUKdw=,iv:r2ZiG3h4xPfrKUJRsqHEXbQhn7uQjAQY/knEuVT7LWg=,tag:5p4BvtywGaCQ86IPkUPatQ==,type:str]
     unencrypted_suffix: _unencrypted
     version: 3.13.3
