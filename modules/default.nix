@@ -650,6 +650,7 @@ in
         services.native.adguardhome.domains = cfg.network.domains;
         services.native.adguardhome.bindAddress = (f.toIP config.devices.network.primary.ip).address;
         services.native.adguardhome.dnsRewrites = arg "dnsRewrites";
+        services.native.adguardhome.delegateDomains = arg "delegateDomains";
         services.native.adguardhome.clients = arg "clients";
       }
     ))

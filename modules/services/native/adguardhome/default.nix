@@ -67,6 +67,13 @@ let
   # Pangolin server's, whose dashboard must stay reachable) still resolve publicly
   primaryDomain = if cfg.domains == [ ] then "" else lib.head cfg.domains;
 
+  # systemd.dns-delegate(5): lookups under these domains go to this host's AdGuard
+  delegate = ''
+    [Delegate]
+    DNS=${toString cfg.bindAddress}
+    Domains=${lib.concatStringsSep " " cfg.delegateDomains}
+  '';
+
   # `services.adguardhome.settings` is compiled straight into a Nix-store YAML derivation at eval
   # time -- there's no environmentFile-style escape hatch for it -- so a real secret can't be
   # substituted into it at all (a sops placeholder would only render literally, not decrypt, since
@@ -209,6 +216,21 @@ in
           DNS rewrites served to LAN clients. Merged with the module's own built-in rewrites
           (`adguard.local` and the split-horizon `*.<primary domain>`), so setting this adds to them
           rather than replacing them.
+        '';
+      };
+
+      delegateDomains = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "host1.example.com" "host2.example.com" ];
+        description = ''
+          Domains this host itself resolves through its own AdGuard (`bindAddress`), via a
+          systemd-resolved DNS delegate, while every other lookup keeps the host's own
+          `devices.network.dns` servers. For an AdGuard host that doesn't use itself as DNS but
+          needs its rewrites for some names, e.g. the per-host `t3.<host>.<zone>` names linked T3
+          Code environments reach each other at. Each entry covers its subdomains. Keep the list
+          narrow: the whole primary zone would hand this host's own services the split-horizon
+          answer (this host) for names they expect to resolve publicly. Empty adds no delegate.
         '';
       };
 
@@ -385,6 +407,12 @@ in
         domain = "*.${primaryDomain}";
         answer = cfg.bindAddress;
       };
+
+      # See `delegateDomains`. resolved only reads delegates on start, so restart it on a change.
+      environment.etc."systemd/dns-delegate.d/adguardhome.dns-delegate" =
+        lib.mkIf (cfg.delegateDomains != [ ]) { text = delegate; };
+      systemd.services.systemd-resolved.restartTriggers =
+        lib.mkIf (cfg.delegateDomains != [ ]) [ delegate ];
 
       # Upstream's `openFirewall` only opens `cfg.port` (the HTTP admin port, TCP-only) - it does
       # NOT open DNS's port 53 despite what the option name might suggest. DNS needs both UDP (the
