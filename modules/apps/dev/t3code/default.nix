@@ -56,6 +56,18 @@
 # every start, so an in-app toggle lasts until the next launch. These only limit what this machine
 # accepts: the desktop app can still pair with and drive a T3 Code server on another host.
 #
+# `linkedEnvironments` also serves this machine at `https://<subdomain>.<hostname>.<zone>`
+# (e.g. `t3.homelab.example.com`) through its own Caddy: T3 Code refuses links over plain http
+# except to loopback or a tailnet. `<hostname>.<zone>` is its own Caddy zone with a
+# `*.<hostname>.<zone>` wildcard cert from DNS-01 in the parent zone, so the parent's Cloudflare
+# token covers it. Caddy proxies to loopback, so nothing travels unencrypted off the host. Each
+# host needs:
+# - Zones (`host.network.domains`) and the zone's Cloudflare token in its secrets (see Caddy's notes)
+# - A LAN DNS answer for the name pointing at itself: AdGuard's `*.<primary zone>` rewrite sends
+#   every name to the AdGuard host, so other hosts need an exact rewrite in
+#   `host.services.native.adguardhome.dnsRewrites` (exact rules win over the wildcard)
+# - Links made to the https address, not the `http://<ip>:<port>` the app finds on the LAN
+#
 # The policy's accepted `clients` are derived: `desktop` with the app, `remote` when anything pairs
 # with this machine (LAN, Tailscale or the server, which can't mint pairing links without it, even
 # for this machine's own app) and `local-browser` for a server bound to loopback, which the policy
@@ -147,7 +159,7 @@
 #   ~/.t3; it retries until the app is closed
 # - After a `clu build` that changes T3 Code, restart it: `systemctl --user restart t3code`
 #---------------------------------------------------------------------------------------------------
-{ config, lib, pkgs, ... }: with lib.types;
+{ config, lib, pkgs, f, ... }: with lib.types;
 let
   cfg = config.apps.dev.t3code;
   t3code = pkgs.t3code.override {                       # Overlaid in modules/nixpkgs.nix
@@ -255,7 +267,8 @@ let
 in
 {
   options = {
-    apps.dev.t3code = {
+    # `domains`/`whichDomains`: zones `sharing.linkedEnvironments` serves on (types/caddy_domains.nix)
+    apps.dev.t3code = (import ../../../types/caddy_domains.nix { inherit lib; }) // {
       enable = lib.mkEnableOption "Install and configure T3 Code";
 
       desktop.enable = lib.mkOption {
@@ -324,13 +337,25 @@ in
           default = false;
         };
 
-        linkedEnvironments.enable = lib.mkOption {
-          description = ''
-            Let agents here use linked T3 Code machines and be used by them (upstream beta). Both
-            machines need it on; links are made by hand with a pairing code
-          '';
-          type = bool;
-          default = false;
+        linkedEnvironments = {
+          enable = lib.mkOption {
+            description = ''
+              Let agents here use linked T3 Code machines and be used by them (upstream beta). Both
+              machines need it on; links are made by hand with a pairing code. Also serves this
+              machine at `https://<subdomain>.<hostname>.<zone>` through `services.native.caddy`
+              (enabled along with it), which links need (see the header's Sharing section)
+            '';
+            type = bool;
+            default = false;
+          };
+
+          subdomain = lib.mkOption {
+            description = ''
+              Name T3 Code is served at under `<hostname>.<zone>`, for each zone `whichDomains` picks
+            '';
+            type = str;
+            default = "t3";
+          };
         };
       };
 
@@ -597,6 +622,20 @@ in
       environment.sessionVariables = lib.mkIf (!cfg.policy.telemetry) {
         T3CODE_TELEMETRY_ENABLED = "false";
       };
+    })
+
+    # See the header's Sharing section
+    (lib.mkIf (cfg.enable && sharing.linkedEnvironments.enable) {
+      services.native.caddy.enable = lib.mkDefault true;
+      # Each zone's `<hostname>.<zone>` becomes its own Caddy zone (see the header's Sharing section)
+      services.native.caddy.domains = f.caddyProxies
+        (cfg // { domains = map (zone: "${config.networking.hostName}.${zone}") cfg.domains; })
+        [ { inherit (sharing.linkedEnvironments) subdomain; inherit (cfg) port; } ];
+      assertions = [{
+        assertion = cfg.domains != [ ];
+        message = "apps.dev.t3code.sharing.linkedEnvironments requires 'domains', normally "
+          + "forwarded from 'host.network.domains'";
+      }];
     })
 
     (lib.mkIf (cfg.enable && cfg.harnesses.claude.enable) {
