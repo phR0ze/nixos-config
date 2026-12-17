@@ -9,25 +9,28 @@
 # - The generated config.toml is deployed to ~/.config/satty for plain `satty` launches and also
 #   passed to `satty-shot` with `--config`, so the hotkeys never depend on the deployed copy
 #
-# ### Satty 0.22 limits
+# - `package.nix` pins satty 0.23.0 ahead of nixpkgs (0.22.0) for the `[style]` config section
+#
+# ### Style
 # - The startup color is the first palette entry; the palette is config-file only (no CLI flag)
-# - The startup size preset is hard-coded to Medium. `size` maps onto `annotation-size-factor`,
-#   which scales every preset: 0.6 makes Medium's line width match Small's
+# - `size` sets the shared `[style] size` (line width of pen, brush, line, arrow, rectangle and
+#   ellipse) to that S/M/L preset. Text, marker, highlighter and the blur tools keep their own
+#   presets and start on Medium
+# - Crop finishes when the drag is released; Enter always copies, Esc always exits, and Ctrl+Z
+#   undoes a crop
 #---------------------------------------------------------------------------------------------------
 { config, lib, pkgs, ... }: with lib.types;
 let
   cfg = config.apps.media.satty;
   xfce = config.system.desktop.xfce;
 
-  hexColor = "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$";
-  sizeFactors = { small = 0.6; medium = 1.0; large = 1.4; };
-  saveDir = lib.removeSuffix "/" cfg.saveDir;
+  satty = pkgs.callPackage ./package.nix { };
 
-  # saveDir as a shell word, with a leading ~/ expanded to $HOME
-  shellSaveDir =
-    if lib.hasPrefix "~/" saveDir
-    then ''"$HOME"/${lib.escapeShellArg (lib.removePrefix "~/" saveDir)}''
-    else lib.escapeShellArg saveDir;
+  hexColor = "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$";
+
+  # Satty's shared S/M/L presets; the toolbar shows the preset matching `[style] size` pressed
+  sizePresets = { small = 3; medium = 5; large = 7; };
+  saveDir = lib.removeSuffix "/" cfg.saveDir;
 
   # Requested color first so satty starts on it, then the rest without duplicates
   palette = [ cfg.color ]
@@ -35,23 +38,23 @@ let
 
   configFile = (pkgs.formats.toml { }).generate "satty-config.toml" {
     general = {
-      annotation-size-factor =
-        if cfg.sizeFactor != null then cfg.sizeFactor else sizeFactors.${cfg.size};
       copy-command = "${pkgs.xclip}/bin/xclip -selection clipboard -t image/png";
       actions-on-enter = [ "save-to-clipboard" ];
+      # No title bar/borders on the non-fullscreen window capture either
+      no-window-decoration = true;
       output-filename = "${saveDir}/${cfg.saveName}";
+    } // lib.optionalAttrs (cfg.sizeFactor != null) {
+      annotation-size-factor = cfg.sizeFactor;
     };
+    style.size = sizePresets.${cfg.size};
     color-palette.palette = palette;
   };
 
   # Capture with maim and annotate in satty; copy or save closes satty
   sattyShot = pkgs.writeShellApplication {
     name = "satty-shot";
-    runtimeInputs = with pkgs; [ maim xdotool xclip satty ];
+    runtimeInputs = [ satty ] ++ (with pkgs; [ maim xdotool xclip ]);
     text = ''
-      # satty's save is a bare write, so make sure the Ctrl+S target exists
-      mkdir -p ${shellSaveDir}
-
       annotate() {
         satty --config ${configFile} --filename - --early-exit copy,save "$@"
       }
@@ -94,26 +97,25 @@ in
       size = lib.mkOption {
         type = enum [ "small" "medium" "large" ];
         default = "small";
-        description = ''
-          Default annotation size. Satty 0.22 always starts on its Medium preset, so this sets
-          `annotation-size-factor` (0.6/1.0/1.4) to make Medium draw at roughly the named size. The
-          toolbar still shows Medium selected, and the other presets scale too.
-        '';
+        description = "Line width preset satty starts on (satty's shared S/M/L: 3/5/7 px)";
       };
 
       sizeFactor = lib.mkOption {
         type = nullOr float;
         default = null;
         example = 0.8;
-        description = "Raw `annotation-size-factor`; overrides `size` when set";
+        description = ''
+          Raw `annotation-size-factor`, scaling the line and font sizes once at startup; unset
+          keeps 1.0
+        '';
       };
 
       saveDir = lib.mkOption {
         type = str;
         default = "~/Downloads";
         description = ''
-          Folder Ctrl+S saves to: an absolute path, or `~/` for the user's home. Created by
-          `satty-shot` if missing.
+          Folder Ctrl+S saves to: an absolute path, or `~/` for the user's home. Satty creates it
+          if missing.
         '';
       };
 
@@ -142,7 +144,7 @@ in
         }
       ];
 
-      environment.systemPackages = with pkgs; [ satty maim xdotool sattyShot ];
+      environment.systemPackages = [ satty sattyShot ] ++ (with pkgs; [ maim xdotool ]);
 
       files.all.".config/satty/config.toml".copy = configFile;
     }
