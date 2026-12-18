@@ -15,9 +15,10 @@
 #   SQLite is dev-only). Pinned in package.nix to the major Ghost's own compose tests against,
 #   and tuned for a small footprint. It owns the pair's network namespace (pasta, no podman network),
 #   so it also publishes Ghost's port, on `127.0.0.1:<port>` behind Caddy.
-# - `<name>`: Ghost, joining the DB's network and user namespaces (`--network`/`--userns`
-#   `container:<name>-db`, a pod without the infra container), so it reaches MySQL on
-#   127.0.0.1:3306 and nothing outside the pair can.
+# - `<name>`: Ghost, joining the DB's network namespace (`--network=container:<name>-db`, a pod
+#   without the infra container), so it reaches MySQL on 127.0.0.1:3306 and nothing outside the
+#   pair can. Both already share rootless podman's own user namespace under the default mapping,
+#   so there's no `--userns=container:` - crun can't setns into the namespace it runs in (EINVAL).
 # Both run as `user.uid` inside with every capability dropped - neither image needs root when
 # started with `--user` against data dirs it already owns. They use rootless podman's default
 # mapping rather than `--userns=keep-id`, so on the host the data dirs are owned by the
@@ -334,7 +335,7 @@ in
           "--max-connections=30"
         ];
         # Socket and pid file live in /var/run/mysqld, the one rootfs path mysqld writes to
-        # No `--userns`: the default rootless mapping, which Ghost joins, see "Deployment Details"
+        # No `--userns`: the default rootless mapping, which Ghost shares, see "Deployment Details"
         extraOptions = [
           "--network=pasta${lib.optionalString (selfHosts != [ ]) ":--map-host-loopback,${hostLoopback}"}"
           "--memory=768m"
@@ -378,7 +379,6 @@ in
         environmentFiles = lib.optionals (cfg.sopsFile != null) [ config.secret.templates.${cfg.name}.path ];
         # Headroom for sharp resizing large image uploads
         extraOptions = [
-          "--userns=container:${dbName}"
           "--network=container:${dbName}"
           "--memory=1536m"
         ] ++ hardening;
