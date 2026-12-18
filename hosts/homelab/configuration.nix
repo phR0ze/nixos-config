@@ -39,7 +39,7 @@
     services.native.minecraft.enable = true;
     services.native.nix-cache.host.enable = true;
     services.oci.newt = {
-      enable = true; user.uid = 2005; tag = "1.22.0";
+      enable = true; user.uid = 2005; tag = "1.22.2";
     };
 
     # Caddy fronted services
