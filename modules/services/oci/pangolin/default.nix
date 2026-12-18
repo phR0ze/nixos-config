@@ -1050,9 +1050,13 @@ in
       { assertion = config.services.native.crowdsec.enable;
         message = "services.oci.pangolin requires services.native.crowdsec - its crowdsec agent and Traefik bouncer use the host's LAPI";
       }
-      # CrowdSec agents must not be newer than the LAPI they report to
-      { assertion = lib.versionAtLeast config.services.crowdsec.package.version (lib.removePrefix "v" cfg.crowdsecTag);
-        message = "services.oci.pangolin.crowdsecTag (${cfg.crowdsecTag}) is newer than the host's CrowdSec LAPI (${config.services.crowdsec.package.version})";
+      # A CrowdSec agent must not be a newer major.minor than the LAPI it reports to. CrowdSec
+      # documents no agent/LAPI version rule, but a newer minor can add API fields an older LAPI
+      # rejects. Patch releases don't change that API, so a patch-ahead agent (e.g. security fixes
+      # before nixpkgs ships the matching LAPI) is allowed.
+      { assertion = let mm = v: lib.versions.majorMinor (lib.removePrefix "v" v); in
+          lib.versionAtLeast (mm config.services.crowdsec.package.version) (mm cfg.crowdsecTag);
+        message = "services.oci.pangolin.crowdsecTag (${cfg.crowdsecTag}) is a newer major.minor than the host's CrowdSec LAPI (${config.services.crowdsec.package.version})";
       }
     ];
 

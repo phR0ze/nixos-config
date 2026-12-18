@@ -40,7 +40,7 @@
         t3code = pkgsUnstable.callPackage ../modules/apps/dev/t3code/package.nix {};
 
         # caddy/postgresql_17: security fixes (Caddy 2.11.8 path bypasses, PostgreSQL 17.12) ahead of nixpkgs
-        # crowdsec: 1.8.2 host LAPI, so the Pangolin stack's agent container (which must not be newer) can move to it
+        # crowdsec: host LAPI ahead of nixpkgs; the Pangolin stack's agent container must not be a newer major.minor
         caddy = pkgsUnstable.caddy;
         crowdsec = pkgsUnstable.crowdsec;
         immich = pkgsUnstable.immich;
