@@ -19,8 +19,13 @@
 #   `container:<name>-db`, a pod without the infra container), so it reaches MySQL on
 #   127.0.0.1:3306 and nothing outside the pair can.
 # Both run as `user.uid` inside with every capability dropped - neither image needs root when
-# started with `--user` against data dirs it already owns. `--userns=keep-id` maps that uid to
-# itself, so the data dirs stay owned by `user.uid` on the host.
+# started with `--user` against data dirs it already owns. They use rootless podman's default
+# mapping rather than `--userns=keep-id`, so on the host the data dirs are owned by the
+# subordinate id that `user.uid`/`user.gid` map to (`f.rootlessHostId`), not by the `ghost` user.
+# keep-id's non-default mapping made podman copy-chown every file of each new Ghost image before
+# starting it, ~9 minutes of downtime per bump; the default mapping matches how images are stored.
+# Each container's pre-start re-owns anything in its data dir still owned by `user.uid` (the
+# keep-id layout, or a restore), so `chown -R ghost:ghost` stays a valid restore step.
 #
 # - App data is persisted at /var/lib/$APP/{content,mysql}; the images live in the user's own
 #   store under /var/lib/$APP/.local/share/containers: `sudo -u ghost podman images`
@@ -102,7 +107,8 @@
 # 2. Load the dump into the DB, through the `ghost` user's podman
 #    cd / && sudo -u ghost podman exec -i ghost-db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' < <backupDir>/ghost/ghost.sql
 #
-# 3. Restore the content and reset ownership to the app user (`user.uid`)
+# 3. Restore the content and reset ownership to the app user (`user.uid`); Ghost's pre-start then
+#    re-owns it to the subordinate id the container writes as, see "Deployment Details"
 #    sudo rsync -rlt --delete <backupDir>/ghost/content/ /var/lib/ghost/content/
 #    sudo chown -R ghost:ghost /var/lib/ghost/content
 #
@@ -137,6 +143,16 @@ let
   # staging and MySQL's temp tables, see service.nix's hardening fields
   hardening = f.contHardening { inherit cfg; } ++ [ "--pids-limit=512" ];
   volumeOpts = "rw,noexec,nosuid,nodev";
+
+  # Host owner of the data dirs: where `user.uid`/`user.gid` inside the containers land under the
+  # default rootless mapping, see "Deployment Details"
+  hostUid = toString (f.rootlessHostId cfg.user cfg.user.uid);
+  hostGid = toString (f.rootlessHostId cfg.user cfg.user.gid);
+
+  # Root pre-start (`+`) re-owning a data dir's files still owned by `user.uid` on the host. Only
+  # matching files change, so it's a no-op walk once migrated; -h/-P never follow a symlink the
+  # container planted, and the container itself can't create `user.uid`-owned files
+  reown = dir: "+${pkgs.coreutils}/bin/chown -R -h -P --from=${toString cfg.user.uid} ${hostUid}:${hostGid} ${dir}";
 in
 {
   # Rootless on pasta, so no podman network `subnet`/`ip`; images and tags come from package.nix
@@ -238,6 +254,8 @@ in
           message = "services.oci.ghost: 'caddy' requires 'subdomain' to be set"; }
         { assertion = cfg.subdomain != cfg.adminSubdomain;
           message = "services.oci.ghost: 'subdomain' and 'adminSubdomain' must differ"; }
+        { assertion = cfg.user.gid >= 1 && cfg.user.gid <= 65536;
+          message = "services.oci.ghost: 'user.gid' must be in 1-65536 to map into its rootless subordinate ids"; }
         { assertion = config.networking.nftables.enable;
           message = "services.oci.ghost requires networking.nftables.enable - its egress containment is nftables-only"; }
       ];
@@ -251,8 +269,8 @@ in
       # - No group specified, i.e `-` defaults to root
       # - No age specified, i.e `-` defaults to infinite
       systemd.tmpfiles.rules = [
-        "d /var/lib/${cfg.name}/content 0750 ${toString cfg.user.uid} ${toString cfg.user.gid} -"
-        "d /var/lib/${cfg.name}/mysql 0750 ${toString cfg.user.uid} ${toString cfg.user.gid} -"
+        "d /var/lib/${cfg.name}/content 0750 ${hostUid} ${hostGid} -"
+        "d /var/lib/${cfg.name}/mysql 0750 ${hostUid} ${hostGid} -"
       ];
 
       # Decrypted at activation to sops-nix's default path (normally /run/secrets/rendered/<name>),
@@ -316,8 +334,8 @@ in
           "--max-connections=30"
         ];
         # Socket and pid file live in /var/run/mysqld, the one rootfs path mysqld writes to
+        # No `--userns`: the default rootless mapping, which Ghost joins, see "Deployment Details"
         extraOptions = [
-          "--userns=keep-id"
           "--network=pasta${lib.optionalString (selfHosts != [ ]) ":--map-host-loopback,${hostLoopback}"}"
           "--memory=768m"
         ] ++ hardening
@@ -372,9 +390,15 @@ in
       # "Deployment Details"
       systemd.services."podman-${dbName}" = lib.recursiveUpdate
         (f.extendContService { name = cfg.name; rootless = true; }) {
-          serviceConfig.ExecStartPre = lib.mkBefore [ "${podman} rm -f --depend --ignore ${dbName}" ];
+          serviceConfig.ExecStartPre = lib.mkBefore [
+            (reown "/var/lib/${cfg.name}/mysql")
+            "${podman} rm -f --depend --ignore ${dbName}"
+          ];
         };
-      systemd.services."podman-${cfg.name}" = f.extendContService { name = cfg.name; deps = [ "db" ]; rootless = true; };
+      systemd.services."podman-${cfg.name}" = lib.recursiveUpdate
+        (f.extendContService { name = cfg.name; deps = [ "db" ]; rootless = true; }) {
+          serviceConfig.ExecStartPre = lib.mkBefore [ (reown "/var/lib/${cfg.name}/content") ];
+        };
 
       networking.firewall.allowedTCPPorts = lib.optional (!cfg.caddy) cfg.port;
 

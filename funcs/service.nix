@@ -201,6 +201,13 @@ in {
   rootlessUids = user: let start = subIdStart user.uid; in
     [ user.uid "${toString start}-${toString (start + 65535)}" ];
 
+  # Host id a container's uid/gid `id` (1-65536) lands on under a `rootlessUser`'s default rootless
+  # mapping, i.e. without `--userns=keep-id`: container root is the user itself and ids 1-65536 are
+  # its subordinate block. Owning a data dir by this lets the container write it without keep-id,
+  # whose non-default mapping makes podman copy-chown every file of each new image before start
+  # Usage: `f.rootlessHostId cfg.user cfg.user.uid`
+  rootlessHostId = user: id: subIdStart user.uid + id - 1;
+
   # Assertion keeping a `rootlessUser`'s subordinate ids clear of the automatic ranges and < 2^31
   # Usage: `assertions = [ (f.rootlessAssert "oci.oneup" cfg) ];`
   rootlessAssert = name: cfg: {
