@@ -10,6 +10,11 @@
 # created: WirePlumber records but doesn't act on a later move of mpv's live stream. Falls back to
 # the default sink if the node doesn't exist.
 #
+# **QTWEBENGINE_FORCE_USE_GBM=0**: QtWebEngine's GBM/dmabuf compositing path aborts at startup
+# ("Failed to create GBM buffer. NativePixmap allocation failed.") when it can't allocate a linear
+# scanout buffer, e.g. on the macbook's amdgpu + i915 hybrid under X11. The non-GBM path only
+# affects how the web UI is composited, not mpv's video decode, so it's forced off everywhere.
+#
 # Wrapped via symlinkJoin rather than overriding qtWrapperArgs to avoid rebuilding from source.
 #---------------------------------------------------------------------------------------------------
 { lib, symlinkJoin, makeWrapper, jellyfin-desktop, egl ? true, pipewireNode ? null }:
@@ -20,6 +25,7 @@ symlinkJoin {
   nativeBuildInputs = [ makeWrapper ];
   postBuild = ''
     wrapProgram $out/bin/jellyfin-desktop \
+      --set QTWEBENGINE_FORCE_USE_GBM 0 \
       ${lib.optionalString egl "--set QT_XCB_GL_INTEGRATION xcb_egl"} \
       ${lib.optionalString (pipewireNode != null) "--set PIPEWIRE_NODE ${pipewireNode}"}
   '';
