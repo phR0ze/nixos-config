@@ -42,7 +42,7 @@ in
 {
   options = {
     # `domains`/`whichDomains`: which Caddy zones it's served on, see modules/types/caddy_domains.nix
-    services.native.jellyfin = (import ../../types/caddy_domains.nix { inherit lib; }) // {
+    services.native.jellyfin = (import ../../../types/caddy_domains.nix { inherit lib; }) // {
       enable = lib.mkEnableOption "Install and configure Jellyfin server";
 
       port = lib.mkOption {
