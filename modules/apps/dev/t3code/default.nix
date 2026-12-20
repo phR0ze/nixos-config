@@ -60,8 +60,9 @@
 # (e.g. `t3.homelab.example.com`) through its own Caddy: T3 Code refuses links over plain http
 # except to loopback or a tailnet. `<hostname>.<zone>` is its own Caddy zone with a
 # `*.<hostname>.<zone>` wildcard cert from DNS-01 in the parent zone, so the parent's Cloudflare
-# token covers it. Caddy proxies to loopback, so nothing travels unencrypted off the host. Each
-# host needs:
+# token covers it. Caddy proxies to loopback, so nothing travels unencrypted off the host. A host
+# that only links out to others (e.g. a roaming laptop with no stable address) sets
+# `linkedEnvironments.serve = false` and needs none of this. Each served host needs:
 # - Zones (`host.network.domains`) and the zone's Cloudflare token in its secrets (see Caddy's notes)
 # - A LAN DNS answer for the name pointing at itself: AdGuard's `*.<primary zone>` rewrite sends
 #   every name to the AdGuard host, so other hosts need an exact rewrite in
@@ -349,6 +350,15 @@ in
             default = false;
           };
 
+          serve = lib.mkOption {
+            description = ''
+              Serve this machine over HTTPS so other machines can link to it. Turn off on hosts
+              without a stable LAN address (e.g. roaming laptops) that only link out to others
+            '';
+            type = bool;
+            default = true;
+          };
+
           subdomain = lib.mkOption {
             description = ''
               Name T3 Code is served at under `<hostname>.<zone>`, for each zone `whichDomains` picks
@@ -625,7 +635,7 @@ in
     })
 
     # See the header's Sharing section
-    (lib.mkIf (cfg.enable && sharing.linkedEnvironments.enable) {
+    (lib.mkIf (cfg.enable && sharing.linkedEnvironments.enable && sharing.linkedEnvironments.serve) {
       services.native.caddy.enable = lib.mkDefault true;
       # Each zone's `<hostname>.<zone>` becomes its own Caddy zone (see the header's Sharing section)
       services.native.caddy.domains = f.caddyProxies

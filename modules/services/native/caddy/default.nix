@@ -191,8 +191,8 @@ in
         type = types.str;
         default = "sha256-rpvV/CHi6aqTqJbMtoSDuOUIENkhOdXwbOiXtOkJEmw=";
         description = ''
-          Hash of Caddy's source with `cloudflarePluginTag` vendored in. Changes whenever the tag or
-          nixpkgs' caddy version does.
+          Hash of Caddy's source with `cloudflarePluginTag` vendored in. Changes whenever the tag,
+          or nixpkgs-unstable's caddy or Go version, does.
         '';
       };
 

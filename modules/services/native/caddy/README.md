@@ -9,8 +9,9 @@ capabilities and `Type=notify`) is used unchanged.
 ## Updating
 
 `services.native.caddy.cloudflarePluginHash` covers the plugin-vendored Caddy source, so it has to
-be refreshed whenever nixpkgs bumps `caddy` (a `flake.lock` update) or `cloudflarePluginTag` changes.
-The build fails loudly until it is:
+be refreshed whenever `cloudflarePluginTag` changes or a `nixpkgs-unstable` bump changes `caddy` *or
+Go* - xcaddy writes the build's Go version into the vendored `go.mod`, so a Go patch release alone
+changes the hash. It is stable for a given `flake.lock`. The build fails loudly until it is:
 
 1. From this directory, build with the (new) tag and an empty hash (no host evaluation or secrets
    needed):
