@@ -189,7 +189,7 @@ in
 
       cloudflarePluginHash = lib.mkOption {
         type = types.str;
-        default = "sha256-QSiwKqKvSxhksWBF4/MlBOpyXba5xOQ2sRwA0R7399E=";
+        default = "sha256-rpvV/CHi6aqTqJbMtoSDuOUIENkhOdXwbOiXtOkJEmw=";
         description = ''
           Hash of Caddy's source with `cloudflarePluginTag` vendored in. Changes whenever the tag or
           nixpkgs' caddy version does.
