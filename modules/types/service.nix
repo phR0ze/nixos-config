@@ -2,7 +2,7 @@
 #
 # ### Usage
 # Spliced into a module's own options with `//`, exactly the way a native service declares its
-# options inline (see modules/services/native/jellyfin.nix):
+# options inline (see modules/services/native/jellyfin/default.nix):
 #
 # ```nix
 #   options.services.oci.homarr = (import ../../types/service.nix {

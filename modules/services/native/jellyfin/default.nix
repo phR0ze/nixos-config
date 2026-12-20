@@ -102,13 +102,15 @@ in
       # - openFirewall opens TCP 8096,8920 and UDP 1900,7359 (discovery). Left closed when fronted
       #   by services.native.caddy on the same host — Caddy reaches it over loopback, and LAN clients
       #   go through Caddy's TLS instead of hitting Jellyfin's HTTP port directly.
+      # - package: patched server, see package.nix
       services.jellyfin = {
         enable = true;
+        package = pkgs.callPackage ./package.nix { };
         openFirewall = !cfg.caddy;
       };
 
       environment.systemPackages = [
-        pkgs.jellyfin               # Jellyfin core
+        config.services.jellyfin.package  # Jellyfin core
         pkgs.jellyfin-web           # Jellyfin web client support
         pkgs.jellyfin-ffmpeg        # Jellyfin codecs bundle
       ];

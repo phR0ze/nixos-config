@@ -1,0 +1,140 @@
+fix(images): keep library collages within every viewer's parental limits
+
+A library's collage image is generated once, without a user, and shown to everyone who can open
+the library, so a restricted account sees artwork from titles above its rating limit. Build it only
+from items that every enabled user with access to the library may see: the lowest max parental
+rating among them, plus every blocked unrated item kind and blocked tag. Music libraries (collaged
+from artists) and allowed-tag rules are unchanged.
+
+diff --git a/Emby.Server.Implementations/Images/CollectionFolderImageProvider.cs b/Emby.Server.Implementations/Images/CollectionFolderImageProvider.cs
+index 1d3cc3d..dbbf73d 100644
+--- a/Emby.Server.Implementations/Images/CollectionFolderImageProvider.cs
++++ b/Emby.Server.Implementations/Images/CollectionFolderImageProvider.cs
+@@ -7,7 +7,9 @@ using System.Collections.Generic;
+ using System.IO;
+ using System.Linq;
+ using Jellyfin.Api.Extensions;
++using Jellyfin.Data;
+ using Jellyfin.Data.Enums;
++using Jellyfin.Database.Implementations.Entities;
+ using Jellyfin.Database.Implementations.Enums;
+ using MediaBrowser.Common.Configuration;
+ using MediaBrowser.Controller.Drawing;
+@@ -23,10 +25,12 @@ namespace Emby.Server.Implementations.Images
+     public class CollectionFolderImageProvider : BaseDynamicImageProvider<CollectionFolder>
+     {
+         private readonly ILibraryManager _libraryManager;
++        private readonly IUserManager _userManager;
+ 
+-        public CollectionFolderImageProvider(IFileSystem fileSystem, IProviderManager providerManager, IApplicationPaths applicationPaths, IImageProcessor imageProcessor, ILibraryManager libraryManager) : base(fileSystem, providerManager, applicationPaths, imageProcessor)
++        public CollectionFolderImageProvider(IFileSystem fileSystem, IProviderManager providerManager, IApplicationPaths applicationPaths, IImageProcessor imageProcessor, ILibraryManager libraryManager, IUserManager userManager) : base(fileSystem, providerManager, applicationPaths, imageProcessor)
+         {
+             _libraryManager = libraryManager;
++            _userManager = userManager;
+         }
+ 
+         protected override IReadOnlyList<BaseItem> GetItemsWithImages(BaseItem item)
+@@ -45,7 +49,7 @@ namespace Emby.Server.Implementations.Images
+                 return GetArtistsWithImages(view);
+             }
+ 
+-            return view.GetItemList(new InternalItemsQuery
++            var query = new InternalItemsQuery
+             {
+                 CollapseBoxSetItems = false,
+                 Recursive = recursive,
+@@ -54,7 +58,67 @@ namespace Emby.Server.Implementations.Images
+                 Limit = 8,
+                 OrderBy = [(ItemSortBy.Random, SortOrder.Ascending)],
+                 IncludeItemTypes = includeItemTypes
+-            });
++            };
++            ApplyStrictestUserRestrictions(view, query);
++
++            return view.GetItemList(query);
++        }
++
++        /// <summary>
++        /// The collage is generated once and shown to every user, so it may only use items that every
++        /// enabled user who can open the library is allowed to see: the lowest maximum parental
++        /// rating among them, and every unrated item kind and tag any of them blocks. Allowed tags
++        /// are left out, as one user's "any of these" can't be combined with another's in a query.
++        /// </summary>
++        private void ApplyStrictestUserRestrictions(CollectionFolder view, InternalItemsQuery query)
++        {
++            ParentalRatingScore maxRating = null;
++            var blockUnratedItems = new HashSet<UnratedItem>();
++            var blockedTags = new HashSet<string>(StringComparer.Ordinal);
++
++            foreach (var user in _userManager.GetUsers())
++            {
++                if (user.HasPermission(PermissionKind.IsDisabled) || !CanOpenLibrary(user, view.Id))
++                {
++                    continue;
++                }
++
++                // SetUser normalizes the user's restrictions the same way their own queries do
++                var userQuery = new InternalItemsQuery();
++                userQuery.SetUser(user);
++
++                var rating = userQuery.MaxParentalRating;
++                if (rating is not null
++                    && (maxRating is null
++                        || rating.Score < maxRating.Score
++                        || (rating.Score == maxRating.Score && (rating.SubScore ?? 0) < (maxRating.SubScore ?? 0))))
++                {
++                    maxRating = rating;
++                }
++
++                blockUnratedItems.UnionWith(userQuery.BlockUnratedItems);
++                blockedTags.UnionWith(userQuery.ExcludeInheritedTags);
++            }
++
++            query.MaxParentalRating = maxRating;
++            query.BlockUnratedItems = [.. blockUnratedItems];
++            query.ExcludeInheritedTags = [.. blockedTags];
++        }
++
++        /// <summary>
++        /// Whether the user can open the library, as Folder.IsVisible decides it for a collection
++        /// folder.
++        /// </summary>
++        private static bool CanOpenLibrary(User user, Guid libraryId)
++        {
++            var blockedMediaFolders = user.GetPreferenceValues<Guid>(PreferenceKind.BlockedMediaFolders);
++            if (blockedMediaFolders.Length > 0)
++            {
++                return !blockedMediaFolders.Contains(libraryId);
++            }
++
++            return user.HasPermission(PermissionKind.EnableAllFolders)
++                || user.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders).Contains(libraryId);
+         }
+ 
+         private IReadOnlyList<BaseItem> GetArtistsWithImages(CollectionFolder view)
+diff --git a/tests/Jellyfin.Server.Implementations.Tests/Images/CollectionFolderImageProviderTests.cs b/tests/Jellyfin.Server.Implementations.Tests/Images/CollectionFolderImageProviderTests.cs
+index b88296a..d771325 100644
+--- a/tests/Jellyfin.Server.Implementations.Tests/Images/CollectionFolderImageProviderTests.cs
++++ b/tests/Jellyfin.Server.Implementations.Tests/Images/CollectionFolderImageProviderTests.cs
+@@ -54,7 +54,8 @@ public sealed class CollectionFolderImageProviderTests
+             Mock.Of<IProviderManager>(),
+             Mock.Of<IApplicationPaths>(),
+             Mock.Of<IImageProcessor>(),
+-            libraryManager);
++            libraryManager,
++            Mock.Of<IUserManager>());
+     }
+ 
+     private sealed class TestableCollectionFolderImageProvider : CollectionFolderImageProvider
+@@ -64,8 +65,9 @@ public sealed class CollectionFolderImageProviderTests
+             IProviderManager providerManager,
+             IApplicationPaths applicationPaths,
+             IImageProcessor imageProcessor,
+-            ILibraryManager libraryManager)
+-            : base(fileSystem, providerManager, applicationPaths, imageProcessor, libraryManager)
++            ILibraryManager libraryManager,
++            IUserManager userManager)
++            : base(fileSystem, providerManager, applicationPaths, imageProcessor, libraryManager, userManager)
+         {
+         }
+ 

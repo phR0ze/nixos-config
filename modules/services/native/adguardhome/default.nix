@@ -82,7 +82,7 @@ let
   # at activation via `preStart`, reading the admin's name and precomputed htpasswd hash from the
   # runtime secrets (decrypted to config.secret.files."${cfg.userSecretRef}"/"${cfg.htpasswdSecretRef}".path)
   # instead of hashing at eval time -- the same "patch the app's own config file at activation"
-  # approach modules/services/native/jellyfin.nix already uses for network.xml.
+  # approach modules/services/native/jellyfin/default.nix already uses for network.xml.
   patchAdminUser = pkgs.writeShellScript "adguardhome-patch-admin-user" ''
     set -euo pipefail
     export NAME="$(cat ${config.secret.files.${cfg.userSecretRef}.path})"

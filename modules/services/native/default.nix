@@ -13,7 +13,7 @@
     ./header-logger
     ./immich
     ./immich-public-proxy
-    ./jellyfin.nix
+    ./jellyfin
     ./mcp-proxy
     ./keyd
     ./minecraft
