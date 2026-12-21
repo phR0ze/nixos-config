@@ -1,0 +1,53 @@
+feat(keyboard): Escape goes back in the desktop layout
+
+Escape only went back in the TV layout. In the desktop layout it now goes back like Alt+Left
+(closing an open dialog first), except while typing in a text field, in fullscreen (where it still
+leaves fullscreen), on the video player (where going back would stop playback) and when there's
+nothing to go back to (where the back command would quit the desktop app).
+
+diff --git a/src/scripts/keyboardNavigation.js b/src/scripts/keyboardNavigation.js
+index 0eabd08..4754445 100644
+--- a/src/scripts/keyboardNavigation.js
++++ b/src/scripts/keyboardNavigation.js
+@@ -3,9 +3,11 @@
+  * @module components/input/keyboardnavigation
+  */
+ 
++import { history } from 'RootAppRouter';
+ import browser from './browser';
+ import inputManager from './inputManager';
+ import layoutManager from '../components/layoutManager';
++import { appRouter } from '../components/router/appRouter';
+ import appSettings from './settings/appSettings';
+ 
+ /**
+@@ -149,6 +151,20 @@ export function isInteractiveElement(element) {
+     return false;
+ }
+ 
++/**
++ * Whether Escape should go back in the desktop layout, as Alt+Left does. It's left alone (as it is
++ * upstream) while typing in a text field, in fullscreen (where it leaves fullscreen), on the video
++ * player (where going back would stop playback) and when there's nothing to go back to (where the
++ * back command would quit the desktop app).
++ * @returns {boolean} Whether to go back.
++ */
++function canEscapeGoBack() {
++    return !isInteractiveElement(document.activeElement)
++        && !document.fullscreenElement
++        && history.location.pathname !== '/video'
++        && appRouter.canGoBack();
++}
++
+ export function enable() {
+     const hasMediaSession = 'mediaSession' in navigator;
+     window.addEventListener('keydown', function (e) {
+@@ -212,6 +228,8 @@ export function enable() {
+             case 'Escape':
+                 if (layoutManager.tv) {
+                     inputManager.handleCommand('back');
++                } else if (canEscapeGoBack()) {
++                    appRouter.back();
+                 } else {
+                     capture = false;
+                 }
