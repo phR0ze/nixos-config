@@ -125,6 +125,7 @@ in
       files.user.".claude/skills/docs".link = ./include/skills/docs;
       files.user.".claude/skills/markdown".link = ./include/skills/markdown;
       files.user.".claude/skills/define".link = ./include/skills/define;
+      files.user.".claude/skills/catchup".link = ./include/skills/catchup;
     }
 
     (lib.mkIf (cfg.jarvis.enable) {
