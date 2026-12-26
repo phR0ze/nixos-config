@@ -22,13 +22,15 @@
 , firefightSrc ? null
 }:
 let
-  version = "0.9.2";
+  # The Rust workspace (server, agent) and the Flutter app are versioned separately upstream
+  version = "0.9.3";
+  appVersion = "0.10.2";
 
   source = if firefightSrc != null then firefightSrc else fetchFromGitHub {
     owner = "phR0ze";
     repo = "firefight";
-    rev = "8dd5fcd4f5384e883b1c475846c694bac0a54408";
-    hash = "sha256-vlIn56yc+l9ycmhRqRFyR2cqiWFP/O4yVbT9TzlyQSE=";
+    rev = "8a03381cf4fb8604f4c4a89b16b230da8aae836c";
+    hash = "sha256-eQw7oI8bYSCSGtBEVBVeS4nG4iaLQlL7oq/qkrTzI9I=";
   };
 
   meta = {
@@ -41,7 +43,7 @@ let
     pname = crate;
     inherit version;
     src = source;
-    cargoHash = "sha256-ohwo61JXabWZQ76VHuiNjuEgjsim310Q10g8YmMecdE=";
+    cargoHash = "sha256-1qiESzJlBkIv5ibx9YBAm8iefH2IWKWxYp/DqQKa5eM=";
     cargoBuildFlags = [ "-p" crate ];
     # The test suite runs in the firefight repo; the e2e tests need a live loopback server.
     doCheck = false;
@@ -75,7 +77,7 @@ in
 
   app = flutter.buildFlutterApplication {
     pname = "firefight-app";
-    inherit version;
+    version = appVersion;
     src = "${source}/app";
     pubspecLock = lib.importJSON ./pubspec.lock.json;
 
