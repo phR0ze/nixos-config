@@ -7,14 +7,11 @@
 # module only adds this repo's conventions:
 # - The package is `pkgs.oversight` (package.nix, overlaid in modules/nixpkgs.nix)
 # - On a Pangolin host (`services.oci.pangolin.enable`) it adds the `pangolinLogs`,
-#   `pangolinStatus` and `pangolinClients` sources. All three poll Pangolin's database through
-#   upstream's `oversight-pangolin-db` helper, so nothing needs setting up in Pangolin itself and no
-#   secret or open port is needed.
+#   `pangolinStatus`, `pangolinClients` and `pangolinSessions` (sign-ins) sources. All of them poll
+#   Pangolin's database through upstream's `oversight-pangolin-db` helper, so nothing needs setting
+#   up in Pangolin itself and no secret or open port is needed.
 # - The admin user joins the agent's group, so `oversight events`, `oversight checks` etc. work
 #   without sudo
-#
-# The logs source keeps the ID `pangolin` of the `pangolinWebhook` source it replaced, so it
-# resumes where that event stream left off.
 #
 # ### Example
 #   ```nix
@@ -63,6 +60,7 @@ in
         { type = "pangolinLogs"; id = "pangolin"; inherit dbPath; }
         { type = "pangolinStatus"; id = "pangolin-status"; inherit dbPath; }
         { type = "pangolinClients"; id = "pangolin-clients"; inherit dbPath; }
+        { type = "pangolinSessions"; id = "pangolin-sessions"; inherit dbPath; }
       ];
     })
   ]);
