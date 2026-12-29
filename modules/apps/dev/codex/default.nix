@@ -34,7 +34,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = lib.optional (cfg.package != null) cfg.package;
+    apps.dev.codex.settings = {
+      model = lib.mkDefault "gpt-6.2-sol";
+      model_reasoning_effort = lib.mkDefault "medium";
+    };
+
+    environment.systemPackages = lib.optional (cfg.package != null) cfg.package
+      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap;
     files.user.".codex/AGENTS.md".copy = ./include/AGENTS.md;
     files.user.".codex/skills/catchup".link = ./include/skills/catchup;
     files.user.".codex/skills/define".link = ./include/skills/define;
