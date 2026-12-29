@@ -17,11 +17,12 @@
 # ### Harnesses
 # `harnesses.<name>.enable` picks the coding agents T3 Code may drive. Enabled harnesses become the
 # managed policy's `limits.providers.allowedDrivers`, so nothing else can run, and their CLI goes
-# on the system PATH where T3 Code finds it:
-# - claude/opencode/antigravity turn on this repo's own modules (`apps.dev.claude` with its sops
+# on the system PATH where T3 Code finds it. Claude and Codex are enabled by default:
+# - claude/codex/opencode/antigravity turn on this repo's own modules (`apps.dev.claude` with its sops
 #   token wrapper, the patched `apps.dev.opencode`, `apps.dev.antigravity` with a new enough `agy`)
 #   rather than nixpkgs' builds
-# - codex/cursor/kiro/pi install `harnesses.<name>.package` from nixpkgs (cursor/kiro are unfree)
+# - cursor/kiro/pi install `harnesses.<name>.package` from nixpkgs (cursor/kiro are unfree)
+# - `harnesses.codex.package` forwards to `apps.dev.codex.package` for compatibility
 # - grok/muse/fx have no matching nixpkgs package (nixpkgs' grok-cli, muse and fx are unrelated
 #   tools): set `package` yourself or T3 Code reports the CLI missing
 # - acpRegistry needs no package: T3 Code downloads the chosen ACP Registry agents into ~/.t3 itself
@@ -240,7 +241,7 @@ let
   harnessDefs = {
     claude      = { driver = "claudeAgent"; title = "Claude Code"; module = "claude"; default = true; };
     opencode    = { driver = "opencode"; title = "OpenCode"; module = "opencode"; };
-    codex       = { driver = "codex"; title = "Codex"; package = "codex"; };
+    codex       = { driver = "codex"; title = "Codex"; package = "codex"; module = "codex"; default = true; };
     cursor      = { driver = "cursor"; title = "Cursor (`cursor-agent`)"; package = "cursor-cli"; };
     grok        = { driver = "grok"; title = "Grok Build (`grok`)"; };
     kiro        = { driver = "kiro"; title = "Kiro (`kiro-cli`)"; package = "kiro-cli"; };
@@ -397,7 +398,7 @@ in
           type = bool;
           default = def.default or false;
         };
-      } // lib.optionalAttrs (!(def ? module)) {
+      } // lib.optionalAttrs (!(def ? module) || name == "codex") {
         package = lib.mkOption ({
           description = "Package providing the ${def.title} CLI on PATH, or null to provide none";
           type = nullOr package;
@@ -652,6 +653,11 @@ in
 
     (lib.mkIf (cfg.enable && cfg.harnesses.claude.enable) {
       apps.dev.claude.enable = true;
+    })
+
+    (lib.mkIf (cfg.enable && cfg.harnesses.codex.enable) {
+      apps.dev.codex.enable = true;
+      apps.dev.codex.package = lib.mkDefault cfg.harnesses.codex.package;
     })
 
     (lib.mkIf (cfg.enable && cfg.harnesses.opencode.enable) {

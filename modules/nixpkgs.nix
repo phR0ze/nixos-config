@@ -44,6 +44,7 @@
         # crowdsec: host LAPI ahead of nixpkgs; the Pangolin stack's agent container must not be a newer major.minor
         antigravity-cli = pkgsUnstable.antigravity-cli;
         caddy = pkgsUnstable.caddy;
+        codex = pkgsUnstable.codex;
         crowdsec = pkgsUnstable.crowdsec;
         immich = pkgsUnstable.immich;
         postgresql_17 = pkgsUnstable.postgresql_17;

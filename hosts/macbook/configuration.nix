@@ -90,7 +90,6 @@ in
     apps.media.obs.enable = true;
     apps.dev.t3code = {
       enable = true;
-      harnesses.antigravity.enable = true;        # Alongside Claude, on by default
       # Link out only: no stable address for others to link back to
       sharing.linkedEnvironments = { enable = true; serve = false; };
     };

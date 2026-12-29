@@ -6,6 +6,7 @@
     ./android
     ./antigravity
     ./claude
+    ./codex
     ./flutter
     ./gh
     ./hermes

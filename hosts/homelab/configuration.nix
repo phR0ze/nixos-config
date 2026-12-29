@@ -33,7 +33,10 @@
       KbdInteractiveAuthentication = false;
     };
 
-    apps.dev.t3code = { enable = true; sharing.linkedEnvironments.enable = true; };
+    apps.dev.t3code = {
+      enable = true;
+      sharing.linkedEnvironments.enable = true;
+    };
 
     services.native.alerts.enable = true;
     services.native.minecraft.enable = true;
