@@ -3,9 +3,9 @@
     # nixos-unstable from 2026.10.30
     nixpkgs.url = "github:nixos/nixpkgs/1c89083e451e891152365b799595cf7790a43325";
 
-    # nixos-unstable from 2026.12.16, kept ahead of nixpkgs for the packages overlaid in
+    # nixos-unstable from 2026.12.28, kept ahead of nixpkgs for the packages overlaid in
     # modules/nixpkgs.nix
-    nixpkgs-unstable.url = "github:nixos/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    nixpkgs-unstable.url = "github:nixos/nixpkgs/c4761e97a7a1219b83355ea42658cecc5f6d9b40";
 
     # nixos-unstable from 2026.10.23 (Immich ML 3.3.5), only used by homelab's CUDA Immich
     # machine-learning. Pinned apart from nixpkgs-unstable so a server bump doesn't recompile
