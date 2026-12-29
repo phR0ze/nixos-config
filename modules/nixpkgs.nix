@@ -39,8 +39,10 @@
         firefight = pkgsUnstable.callPackage ../modules/services/native/firefight/package.nix {};
         t3code = pkgsUnstable.callPackage ../modules/apps/dev/t3code/package.nix {};
 
+        # antigravity-cli: T3 Code needs 1.5.1+ and recommends 1.5.22+, nixpkgs' is older
         # caddy/postgresql_17: security fixes (Caddy 2.11.8 path bypasses, PostgreSQL 17.12) ahead of nixpkgs
         # crowdsec: host LAPI ahead of nixpkgs; the Pangolin stack's agent container must not be a newer major.minor
+        antigravity-cli = pkgsUnstable.antigravity-cli;
         caddy = pkgsUnstable.caddy;
         crowdsec = pkgsUnstable.crowdsec;
         immich = pkgsUnstable.immich;

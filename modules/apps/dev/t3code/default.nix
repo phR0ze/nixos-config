@@ -18,13 +18,15 @@
 # `harnesses.<name>.enable` picks the coding agents T3 Code may drive. Enabled harnesses become the
 # managed policy's `limits.providers.allowedDrivers`, so nothing else can run, and their CLI goes
 # on the system PATH where T3 Code finds it:
-# - claude/opencode turn on this repo's own modules (`apps.dev.claude` with its sops token
-#   wrapper, the patched `apps.dev.opencode`) rather than nixpkgs' builds
+# - claude/opencode/antigravity turn on this repo's own modules (`apps.dev.claude` with its sops
+#   token wrapper, the patched `apps.dev.opencode`, `apps.dev.antigravity` with a new enough `agy`)
+#   rather than nixpkgs' builds
 # - codex/cursor/kiro/pi install `harnesses.<name>.package` from nixpkgs (cursor/kiro are unfree)
 # - grok/muse/fx have no matching nixpkgs package (nixpkgs' grok-cli, muse and fx are unrelated
 #   tools): set `package` yourself or T3 Code reports the CLI missing
-# - antigravity/acpRegistry need no package: T3 Code downloads Google's managed Antigravity runtime
-#   or the chosen ACP Registry agents into ~/.t3 itself
+# - acpRegistry needs no package: T3 Code downloads the chosen ACP Registry agents into ~/.t3 itself
+# - antigravity must also be enabled and signed in under Settings → Providers. Don't install the
+#   managed runtime offered there: once in ~/.t3/tools it wins over the `agy` on PATH
 # The T3 Code package's own enableClaude/enableCodex/... flags stay off: they prefix nixpkgs'
 # builds onto its PATH, which would shadow this repo's claude/opencode.
 #
@@ -234,7 +236,7 @@ let
   '');
 
   # Every harness T3 Code supports: its driver id in the managed policy, the module providing its
-  # CLI (claude/opencode) or the nixpkgs package to install (null when there's none to install)
+  # CLI (claude/opencode/antigravity) or the nixpkgs package to install (null when there's none)
   harnessDefs = {
     claude      = { driver = "claudeAgent"; title = "Claude Code"; module = "claude"; default = true; };
     opencode    = { driver = "opencode"; title = "OpenCode"; module = "opencode"; };
@@ -245,7 +247,7 @@ let
     pi          = { driver = "pi"; title = "Pi"; package = "pi-coding-agent"; };
     muse        = { driver = "muse"; title = "Muse Code (`muse`)"; };
     fx          = { driver = "fx"; title = "fx (`fx`)"; };
-    antigravity = { driver = "antigravity"; title = "Antigravity (T3 Code-managed runtime)"; };
+    antigravity = { driver = "antigravity"; title = "Antigravity (`agy`)"; module = "antigravity"; };
     acpRegistry = { driver = "acpRegistry"; title = "ACP Registry agents (installed by T3 Code)"; };
   };
   enabledHarnesses = lib.filterAttrs (name: _: cfg.harnesses.${name}.enable) harnessDefs;
@@ -656,6 +658,10 @@ in
       apps.dev.opencode.enable = true;
     })
 
+    (lib.mkIf (cfg.enable && cfg.harnesses.antigravity.enable) {
+      apps.dev.antigravity.enable = true;
+    })
+
     (lib.mkIf (cfg.enable && android) {
       apps.dev.android = { enable = true; emulator.enable = true; };
     })
@@ -687,7 +693,7 @@ in
         description = "T3 Code server";
         wantedBy = [ "default.target" ];
         unitConfig.ConditionUser = toString cfg.server.uid;
-        # Agents need the user's tools: claude/opencode, git, systemd-run, sudo wrappers
+        # Agents need the user's tools: the harness CLIs, git, systemd-run, sudo wrappers
         path = [ "/run/wrappers" "/run/current-system/sw" ] ++ devicePath;
         environment = deviceEnv
           # The session's ANDROID_USER_HOME (see apps.dev.android), %h being the user's home

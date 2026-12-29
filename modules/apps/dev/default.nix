@@ -4,6 +4,7 @@
 {
   imports = [
     ./android
+    ./antigravity
     ./claude
     ./flutter
     ./gh
