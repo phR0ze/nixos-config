@@ -5,19 +5,17 @@ feat(server): `t3 project list` prints projects
 running server when there is one (as the other subcommands do) and from the stored state
 otherwise. `--archived` adds archived projects, marked as such, and `--json` prints JSON.
 
-diff --git a/apps/server/src/cli/project.test.ts b/apps/server/src/cli/project.test.ts
-index 6c3469c1..d6eefe9d 100644
 --- a/apps/server/src/cli/project.test.ts
 +++ b/apps/server/src/cli/project.test.ts
-@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
- import { Command } from "effect/cli";
- import { FetchHttpClient } from "effect/http";
- import * as TestClock from "effect/testing/TestClock";
+@@ -20,6 +20,7 @@
+ import * as References from "effect/References";
+ import * as Stream from "effect/Stream";
+ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 +import * as TestConsole from "effect/testing/TestConsole";
- 
+
  import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
- import { cli } from "../binCli.ts";
-@@ -39,6 +40,7 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+ import { runCliWith } from "../binCli.ts";
+@@ -31,6 +32,7 @@
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
  import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -25,10 +23,12 @@ index 6c3469c1..d6eefe9d 100644
  import * as ProjectService from "../project/ProjectService.ts";
  import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
  import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-@@ -177,6 +179,51 @@ it.effect(
+@@ -221,6 +223,51 @@
+         { path: padded, name: "🚀" },
+       ]);
      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
- );
- 
++);
++
 +it.effect("lists active projects by title, and archived ones with --archived", () =>
 +  Effect.gen(function* () {
 +    const fs = yield* FileSystem.FileSystem;
@@ -72,19 +72,15 @@ index 6c3469c1..d6eefe9d 100644
 +      `${ids.get("Alpha")}  Alpha  ${alpha}\n${ids.get("beta")}  beta   ${beta}  (archived)`,
 +    );
 +  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestConsole.layer))),
-+);
-+
- it.effect.each(["snapshot", "mutation"] as const)(
-   "waits for a busy live server's %s response",
-   (slowRequest) =>
-diff --git a/apps/server/src/cli/project.ts b/apps/server/src/cli/project.ts
-index fb11ade0..adc7954a 100644
+ );
+
+ it.effect("renames and removes a project added through a symlink by its real folder", () =>
 --- a/apps/server/src/cli/project.ts
 +++ b/apps/server/src/cli/project.ts
-@@ -561,7 +561,69 @@ const projectRenameCommand = Command.make("rename", {
+@@ -672,7 +672,69 @@
    ),
  );
- 
+
 +// Local: `t3 project list` prints the projects the other subcommands take, by id and folder.
 +const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 +

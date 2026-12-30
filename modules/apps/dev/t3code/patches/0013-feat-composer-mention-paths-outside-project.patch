@@ -6,11 +6,9 @@ now browses the project's machine instead: folders to step into (picking one con
 query, and its first entry links the folder itself) and the files in each. Picks link by
 absolute path.
 
-diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 5b4958f9..5f6cfb51 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -2087,6 +2087,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2696,6 +2696,17 @@
      if (!trigger) return;
      if (item.type === "path") {
        if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
@@ -28,11 +26,9 @@ index 5b4958f9..5f6cfb51 100644
        const replacement = `${serializeComposerFileLink(item.path)} `;
        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
          snapshot.value,
-diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index 8417104b..4c12dd96 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-@@ -45,6 +45,8 @@ export type ComposerCommandItem =
+@@ -49,6 +49,8 @@
        path: string;
        pathKind: ProjectEntry["kind"];
        searchTarget: ComposerPathSearchTarget;
@@ -41,9 +37,6 @@ index 8417104b..4c12dd96 100644
        label: string;
        description: string;
      }
-diff --git a/apps/web/src/components/chat/useComposerFilesystemMentions.ts b/apps/web/src/components/chat/useComposerFilesystemMentions.ts
-new file mode 100644
-index 00000000..a653deb6
 --- /dev/null
 +++ b/apps/web/src/components/chat/useComposerFilesystemMentions.ts
 @@ -0,0 +1,127 @@
@@ -174,28 +167,26 @@ index 00000000..a653deb6
 +        (listedDirectory !== null && filesQuery.isPending)),
 +  };
 +}
-diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
-index 29526052..9aefa418 100644
 --- a/apps/web/src/components/chat/useComposerMenuItems.ts
 +++ b/apps/web/src/components/chat/useComposerMenuItems.ts
-@@ -49,6 +49,7 @@ import {
-   rankPullRequestMatches,
- } from "../pullRequest/pullRequestList.logic";
+@@ -49,6 +49,7 @@
+ import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+ import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
  import type { ComposerCommandItem } from "./ComposerCommandMenu";
 +import { useComposerFilesystemMentions } from "./useComposerFilesystemMentions";
  import { matchComposerModelItems } from "./composerModelMentions";
  import type { ModelEsque } from "./providerIconUtils";
  import type { ProviderInstanceEntry } from "../../providerInstances";
-@@ -141,11 +142,18 @@ export function useComposerMenuItems({
-     ...identity,
-     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
-   }));
+@@ -154,11 +155,18 @@
+   const environmentIdentities = useEnvironmentIdentities();
+   const environmentMachines = useEnvironmentMachines();
+   const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
 +  // Local: `@../`, `@/` and `@~/` browse the project's machine instead of searching the project
 +  const filesystemMentions = useComposerFilesystemMentions({
 +    environmentId,
 +    cwd: isPathTrigger ? gitCwd : null,
 +    query: isPathTrigger ? pathTriggerQuery : null,
-+    thisFolderLabel: gt("This folder"),
++    thisFolderLabel: gt`This folder`,
 +  });
    const workspaceEntries = useComposerPathSearch(
      {
@@ -207,26 +198,26 @@ index 29526052..9aefa418 100644
      },
      messages,
    );
-@@ -240,6 +248,16 @@ export function useComposerMenuItems({
-           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
-           query: composerTrigger.query,
-         }),
+@@ -267,6 +275,16 @@
+           ...item,
+           pathKind: "directory" as const,
+           searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
++        })),
 +        ...filesystemMentions.entries.map((entry) => ({
 +          id: `path:${entry.browseQuery === undefined ? entry.kind : "browse"}:${entry.path}`,
 +          type: "path" as const,
 +          path: entry.path,
 +          pathKind: entry.kind,
-+          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
++          searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
 +          label: entry.label.normalize("NFC"),
 +          description: entry.description.normalize("NFC"),
 +          ...(entry.browseQuery === undefined ? {} : { browseQuery: entry.browseQuery }),
-+        })),
+         })),
          ...workspaceEntries.entries.map((entry) => ({
            id: `path:${entry.kind}:${entry.path}`,
-           type: "path" as const,
-@@ -416,7 +434,8 @@ export function useComposerMenuItems({
-     return [];
-   })();
+@@ -481,7 +499,8 @@
+     isPending: workspaceEntries.isPending || isThreadSearchPending,
+   });
    const isLoading =
 -    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
 +    (composerTriggerKind === "path" &&

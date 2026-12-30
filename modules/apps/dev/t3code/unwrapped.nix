@@ -37,6 +37,11 @@ stdenv.mkDerivation (
     # Upstream package.json requires Node.js 26; the nixpkgs default is still 24.
     nodejs = nodejs_26;
     pnpm = pnpm_12;
+    # The release lockfile records this catalog dependency as an exact version.
+    fixUndiciSpecifier = ''
+      substituteInPlace apps/server/package.json \
+        --replace-fail '"undici": "catalog:"' '"undici": "8.12.4"'
+    '';
     desktopIcon =
       if stdenv.hostPlatform.isDarwin then
         "assets/prod/black-macos-1024.png"
@@ -46,7 +51,7 @@ stdenv.mkDerivation (
   in
   {
     pname = "t3code-unwrapped";
-    version = "0.1.13";
+    version = "0.1.18";
     strictDeps = true;
     __structuredAttrs = true;
 
@@ -54,7 +59,7 @@ stdenv.mkDerivation (
       owner = "pingdotgg";
       repo = "t3code";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-Frk9YQmkR5MrIo0+eMmYqFkit/Y2tf3JkOXy1c6srbs=";
+      hash = "sha256-XZCFcfX3hXEYxmWjqo+18tLf/pGuvkUye1K8WXK9L04=";
     };
 
     # Local: SnapShots on X11 through the t3-x11-snap-shot helper, which replaces upstream's
@@ -96,11 +101,7 @@ stdenv.mkDerivation (
       ./patches/0016-feat-thread-clear.patch
     ];
 
-    postPatch = ''
-      substituteInPlace apps/web/vite.config.ts \
-        --replace-fail 'const host = explicitHost || "localhost";' \
-                       'const host = explicitHost || "127.0.0.1";'
-
+    postPatch = fixUndiciSpecifier + ''
       mkdir -p .generated/third-party-licenses/spdx/v3.28.0
       cp ${spdx-license-list-data.json}/json/details/*.json \
         .generated/third-party-licenses/spdx/v3.28.0
@@ -156,7 +157,8 @@ stdenv.mkDerivation (
         ;
 
       fetcherVersion = 5;
-      hash = "sha256-5ncmrXOIU3sxrB6XaauC/6PPL4YyHaUO62ST1y1O2B8=";
+      prePnpmInstall = fixUndiciSpecifier;
+      hash = "sha256-17nEz52MVS4lZkP5sPaOuLJAxJvj8AUhn0M5lm3eUZA=";
     };
 
     preBuild = ''

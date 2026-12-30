@@ -6,13 +6,11 @@ native dialog, offered only for projects on the local environment. Typing a path
 picker: folders to step through and the image files in each. The pick is saved as an absolute
 path, which the server already serves as an external icon override.
 
-diff --git a/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx b/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
-index 30012975..0b36f726 100644
 --- a/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
 +++ b/apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx
 @@ -1,17 +1,34 @@
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import { m as resolveMessage } from "~/i18n/messages";
+
  import { useAtomValue } from "@effect/atom-react";
 +import {
 +  filterFilesystemBrowseEntries,
@@ -22,13 +20,13 @@ index 30012975..0b36f726 100644
 +  appendBrowsePathSegment,
 +  ensureBrowseDirectoryPath,
 +} from "@t3tools/client-runtime/state/projects";
- import type { EnvironmentId } from "@t3tools/contracts";
+ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
  import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 +import { isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 +import { CornerLeftUpIcon, FolderIcon, FolderSearchIcon } from "lucide-react";
  import { msg, useGT, useMessages } from "gt-react";
  import { useState } from "react";
- 
+
  import type { MessageResolver } from "~/i18n/messages";
  import { primaryServerKeybindingsAtom } from "~/state/server";
 +import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
@@ -46,7 +44,7 @@ index 30012975..0b36f726 100644
  import { CommandPaletteResults } from "../CommandPaletteResults";
  import { PierreEntryIcon } from "../chat/PierreEntryIcon";
  import {
-@@ -49,6 +66,8 @@ export function ProjectFaviconPickerDialog(props: {
+@@ -49,6 +66,8 @@
    readonly onPickExternal?: () => Promise<string | null>;
    readonly onSelect: (path: string) => void;
    readonly open: boolean;
@@ -55,7 +53,7 @@ index 30012975..0b36f726 100644
    readonly projectName: string;
  }) {
    const gt = useGT();
-@@ -56,10 +75,40 @@ export function ProjectFaviconPickerDialog(props: {
+@@ -56,10 +75,40 @@
    const [query, setQuery] = useState("");
    const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
    const [isPickingExternal, setIsPickingExternal] = useState(false);
@@ -97,7 +95,7 @@ index 30012975..0b36f726 100644
      PROJECT_FILE_PICKER_RESULT_LIMIT,
      { imageOnly: true },
    );
-@@ -89,6 +138,110 @@ export function ProjectFaviconPickerDialog(props: {
+@@ -89,11 +138,116 @@
      ),
      run: async () => onSelect(match.path),
    }));
@@ -205,23 +203,35 @@ index 30012975..0b36f726 100644
 +    : browseQuery.isPending || listedFilesQuery.isPending
 +      ? gt("Loading…")
 +      : gt("No folders or image files here.");
- 
+
+   // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
+-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
++  const visibleItems = groups.flatMap((group) => group.items);
++  const activeItemValue = visibleItems.some((item) => item.value === highlightedItemValue)
+     ? highlightedItemValue
+-    : (items[0]?.value ?? null);
++    : (visibleItems[0]?.value ?? null);
+
    return (
      <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
-@@ -132,7 +285,11 @@ export function ProjectFaviconPickerDialog(props: {
+@@ -137,9 +291,14 @@
                  </CommandFooterAction>
                ) : null
              }
--            inputProps={{ placeholder: gt("Search image files…") }}
+-            inputProps={{ dir: "ltr", placeholder: gt`Search image files…` }}
 +            inputProps={{
++              dir: "ltr",
 +              placeholder: browseAccess.canReadFiles
-+                ? gt("Search image files, or type / or ~/ to browse…")
-+                : gt("Search image files…"),
++                ? gt`Search image files, or type / or ~/ to browse…`
++                : gt`Search image files…`,
 +            }}
              mode="none"
+-            items={items.map((item) => item.value)}
++            items={visibleItems.map((item) => item.value)}
              onItemHighlighted={(value) => {
                setHighlightedItemValue(typeof value === "string" ? value : null);
-@@ -146,20 +303,20 @@ export function ProjectFaviconPickerDialog(props: {
+             }}
+@@ -152,20 +311,20 @@
              value={query}
            >
              <CommandPaletteResults
@@ -231,12 +241,13 @@ index 30012975..0b36f726 100644
 -                  : []
 -              }
 +              groups={groups}
-               highlightedItemValue={highlightedItemValue}
+               highlightedItemValue={activeItemValue}
                isActionsOnly={false}
                keybindings={keybindings}
                onExecuteItem={(item) => {
-                 if (item.kind !== "action") return;
+-                if (item.kind !== "action" || result.isPending) return;
 -                props.onOpenChange(false);
++                if (item.kind !== "action" || (!browsePath.isBrowsing && result.isPending && !item.keepOpen)) return;
 +                if (!item.keepOpen) props.onOpenChange(false);
                  void item.run();
                }}
@@ -249,19 +260,17 @@ index 30012975..0b36f726 100644
              />
            </CommandPaletteContent>
          </CommandDialogPopup>
-diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-index d10dfaaa..16bfb35f 100644
 --- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-@@ -35,6 +35,7 @@ import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+@@ -24,6 +24,7 @@
+ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
  import { refreshProjectFaviconUrl } from "../../state/assets";
- import { projectEnvironment } from "../../state/projects";
  import { ProjectFavicon } from "../ProjectFavicon";
 +import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
  import { Alert, AlertDescription } from "../ui/alert";
  import { Button } from "../ui/button";
  import { Input } from "../ui/input";
-@@ -746,6 +747,10 @@ function ProjectDetail({
+@@ -674,6 +675,10 @@
            : {})}
          onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
          open={faviconPickerOpen && canEditGroup}

@@ -6,23 +6,21 @@ global shortcuts, positioned flash/animation overlays and screen-bounds accessib
 the helper named by T3CODE_X11_CAPTURE_HELPER_PATH finding, capturing and watching modifier pairs
 (Shift + Shift etc) for the focused window.
 
-diff --git a/apps/desktop/src/snapShot/ActiveWindow.ts b/apps/desktop/src/snapShot/ActiveWindow.ts
-index f2c0efd5..8ac381ab 100644
 --- a/apps/desktop/src/snapShot/ActiveWindow.ts
 +++ b/apps/desktop/src/snapShot/ActiveWindow.ts
-@@ -6,9 +6,9 @@ import * as Schema from "effect/Schema";
- 
- import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
- 
+@@ -19,9 +19,9 @@
+   };
+ };
+
 -/** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
-+/** id is CGWindowNumber on macOS, HWND on Windows or the X11 window id, matching the capture backend. */
- export type ActiveWindow = {
++/** id is CGWindowNumber on macOS HWND on Windows or the X11 window id, matching the capture backend. */
+ export type ActiveWindow = WindowFrame & {
 -  readonly platform: "macos" | "windows";
 +  readonly platform: "macos" | "windows" | "linux";
-   readonly id: number;
-   readonly title: string;
-   readonly bounds: {
-@@ -188,5 +188,9 @@ async function windowsActiveWindow(): Promise<ActiveWindow | undefined> {
+   readonly owner: {
+     readonly name: string;
+     readonly processId: number;
+@@ -192,5 +192,9 @@
  export function activeWindow(platform: NodeJS.Platform): Promise<ActiveWindow | undefined> {
    if (platform === "darwin") return macActiveWindow();
    if (platform === "win32") return windowsActiveWindow();
@@ -32,11 +30,9 @@ index f2c0efd5..8ac381ab 100644
 +    );
    return Promise.resolve(undefined);
  }
-diff --git a/apps/desktop/src/snapShot/DesktopSnapShot.ts b/apps/desktop/src/snapShot/DesktopSnapShot.ts
-index b3d75754..e08f1c94 100644
 --- a/apps/desktop/src/snapShot/DesktopSnapShot.ts
 +++ b/apps/desktop/src/snapShot/DesktopSnapShot.ts
-@@ -82,6 +82,11 @@ import {
+@@ -85,6 +85,11 @@
  import * as MacPermissions from "../permissions/MacPermissions.ts";
  import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
  import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
@@ -45,11 +41,11 @@ index b3d75754..e08f1c94 100644
 +  isX11CaptureSession,
 +  startX11ModifierPairShortcutProcess,
 +} from "./X11SnapShot.ts";
- 
+
  import {
    boundedSnapShotString,
-@@ -304,7 +309,11 @@ type SnapShotSystemAnimationSettings = Pick<
- 
+@@ -307,7 +312,11 @@
+
  function captureMode(platform: NodeJS.Platform): DesktopSnapShotState["mode"] {
    if (platform === "linux")
 -    return isWaylandSession(platform, process.env) ? "portal" : "unavailable";
@@ -60,10 +56,10 @@ index b3d75754..e08f1c94 100644
 +        : "unavailable";
    return platform === "darwin" || platform === "win32" ? "direct" : "unavailable";
  }
- 
-@@ -506,6 +515,11 @@ async function captureSource({
-         snapShotThumbnailSize(active),
-       ));
+
+@@ -508,6 +517,11 @@
+         height: MAX_CAPTURE_HEIGHT,
+       }));
        imageTempReady = true;
 +    } else if (mode === "direct" && platform === "linux") {
 +      if (!active) {
@@ -73,7 +69,7 @@ index b3d75754..e08f1c94 100644
      } else if (mode === "direct") {
        if (!active) {
          throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
-@@ -704,7 +718,7 @@ async function showCaptureFeedback(
+@@ -706,7 +720,7 @@
    destinationWindowBounds?: Electron.Rectangle,
  ): Promise<boolean> {
    // Wayland does not let this client position overlays on another app's window.
@@ -82,7 +78,7 @@ index b3d75754..e08f1c94 100644
    const bounds = snapShotFlashBounds(active, platform);
    const animationsEnabled =
      settings.snapShotAnimations &&
-@@ -864,7 +878,9 @@ export const make = Effect.gen(function* () {
+@@ -868,7 +882,9 @@
    ) =>
      environment.platform === "darwin"
        ? startMacModifierPairShortcutProcess(modifier, onTrigger, onFailure)
@@ -90,10 +86,10 @@ index b3d75754..e08f1c94 100644
 +      : environment.platform === "linux"
 +        ? startX11ModifierPairShortcutProcess(modifier, onTrigger, onFailure)
 +        : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
- 
+
    const releaseShortcut = () => {
      shortcutGeneration++;
-@@ -1198,7 +1214,7 @@ export const make = Effect.gen(function* () {
+@@ -1203,7 +1219,7 @@
          message:
            mode === "unavailable"
              ? environment.platform === "linux"
@@ -102,9 +98,6 @@ index b3d75754..e08f1c94 100644
                : "SnapShots are not supported on this platform."
              : null,
        });
-diff --git a/apps/desktop/src/snapShot/X11SnapShot.ts b/apps/desktop/src/snapShot/X11SnapShot.ts
-new file mode 100644
-index 00000000..a7ac1251
 --- /dev/null
 +++ b/apps/desktop/src/snapShot/X11SnapShot.ts
 @@ -0,0 +1,186 @@

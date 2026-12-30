@@ -13,14 +13,12 @@ included (`previewFocus` leaves those out).
 
 No default keys: bind them in Settings -> Keybindings or keybindings.json.
 
-diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index 4d8c920c..877a69e5 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
-@@ -1004,6 +1004,17 @@ describe("PreviewManager", () => {
+@@ -877,6 +877,17 @@
          expect(focus).toHaveBeenCalledTimes(2);
          expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.switch");
- 
+
 +        // The tab stepped to takes focus, so the host needs the guest's keyboard focus.
 +        yield* manager.setForwardedShortcuts([
 +          { command: "rightPanel.nextTab", shortcut: parseKeybindingShortcut("ctrl+arrowright")! },
@@ -35,7 +33,7 @@ index 4d8c920c..877a69e5 100644
          // The rename dialog takes typing, so the host needs the guest's keyboard focus.
          yield* manager.setForwardedShortcuts([
            { command: "thread.rename", shortcut: parseKeybindingShortcut("f2")! },
-@@ -1012,7 +1023,7 @@ describe("PreviewManager", () => {
+@@ -885,7 +896,7 @@
            { preventDefault } as never,
            { ...key, meta: false, key: "F2", shift: false } as never,
          );
@@ -43,23 +41,18 @@ index 4d8c920c..877a69e5 100644
 +        expect(focus).toHaveBeenCalledTimes(4);
          expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.rename");
          send.mockClear();
-         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
-diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index a0a89c3e..a923b219 100644
+         focus.mockClear();
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
-@@ -1608,6 +1608,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-             forwarded.command === "workspace.focusPrevious" ||
+@@ -1693,6 +1693,8 @@
              forwarded.command === "preview.focusUrl" ||
+             forwarded.command === "rightPanel.toggle" ||
              forwarded.command === "rightPanel.switch" ||
 +            forwarded.command === "rightPanel.previousTab" ||
 +            forwarded.command === "rightPanel.nextTab" ||
-             forwarded.command === "thread.rename"
+             forwarded.command === "thread.rename" ||
+             forwarded.command === "thread.copyReference"
            ) {
-             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
-diff --git a/apps/web/src/components/ChatView.rightPanelTabs.browser.test.tsx b/apps/web/src/components/ChatView.rightPanelTabs.browser.test.tsx
-new file mode 100644
-index 00000000..4351e5f9
 --- /dev/null
 +++ b/apps/web/src/components/ChatView.rightPanelTabs.browser.test.tsx
 @@ -0,0 +1,159 @@
@@ -222,19 +215,17 @@ index 00000000..4351e5f9
 +  await left();
 +  expect(panel().isOpen).toBe(false);
 +});
-diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index d5deb1a9..05fc0d55 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -223,6 +223,7 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
+@@ -269,6 +269,7 @@
  import { ComposerContextPermissions } from "./ComposerContextPermissions";
  import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
  import { isEditableFocused } from "../lib/editableFocus";
 +import { isRightPanelFocused } from "../lib/rightPanelSwitch";
- import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
- import { shortcutLabelForCommand } from "../keybindings";
- import { cn } from "~/lib/utils";
-@@ -2601,6 +2602,7 @@ export default function ChatView(props: ChatViewProps) {
+ import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
+ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
+ import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
+@@ -2965,6 +2966,7 @@
      onOpenToolDiffStable,
      openChangesFromThreadPanelStable,
      openFileSurfaceStable,
@@ -242,15 +233,15 @@ index d5deb1a9..05fc0d55 100644
      switchRightPanelFromPanelStable,
      toggleRightPanelMaximizedStable,
      toggleRightPanelStable,
-@@ -2954,6 +2956,7 @@ export default function ChatView(props: ChatViewProps) {
-     previewFocus: isPreviewFocused(),
-     previewOpen: previewPanelOpen,
-     rightPanelOpen,
-+    rightPanelFocus: isRightPanelFocused(),
-     editableFocus: isEditableFocused(eventTarget),
-     modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
-     composerFocus:
-@@ -3049,6 +3052,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3392,6 +3394,7 @@
+       previewFocus: isPreviewFocused(ownerDocument),
+       previewOpen: previewPanelOpen,
+       rightPanelOpen,
++      rightPanelFocus: isRightPanelFocused(ownerDocument),
+       editableFocus: isEditableFocused(eventTarget),
+       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
+       composerFocus:
+@@ -3534,6 +3537,8 @@
      return window.desktopBridge?.onMenuAction((action) => {
        if (action === "rightPanel.toggle") toggleRightPanelStable();
        else if (action === "rightPanel.switch") switchRightPanelFromPanelStable();
@@ -258,20 +249,18 @@ index d5deb1a9..05fc0d55 100644
 +      else if (action === "rightPanel.nextTab") stepRightPanelTabStable("next");
        else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
        else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
-     });
-@@ -3056,6 +3061,7 @@ export default function ChatView(props: ChatViewProps) {
-     embedded,
+       else if (action === "thread.copyReference" && !isCommandPaletteOpen()) {
+@@ -3545,6 +3550,7 @@
      backgroundThread,
+     poppedOut,
      toggleRightPanelStable,
 +    stepRightPanelTabStable,
      switchRightPanelFromPanelStable,
      toggleRightPanelMaximizedStable,
      closeActiveRightPanelSurfaceStable,
-diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
-index 37bd08b1..2ae0ec07 100644
 --- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
 +++ b/apps/web/src/components/ReopenClosedViewShortcut.tsx
-@@ -63,6 +63,8 @@ const PREVIEW_FORWARDED_COMMANDS = [
+@@ -71,6 +71,8 @@
    "sidebar.toggle",
    "rightPanel.toggle",
    "rightPanel.switch",
@@ -280,7 +269,7 @@ index 37bd08b1..2ae0ec07 100644
    "rightPanel.toggleMaximized",
    "rightPanel.new",
    "rightPanel.close",
-@@ -264,6 +266,7 @@ export function ReopenClosedViewShortcut() {
+@@ -420,6 +422,7 @@
          previewFocus: true,
          previewOpen: true,
          rightPanelOpen: true,
@@ -288,11 +277,9 @@ index 37bd08b1..2ae0ec07 100644
          terminalFocus: false,
          terminalOpen,
          editableFocus: false,
-diff --git a/apps/web/src/components/chat/useChatShortcuts.ts b/apps/web/src/components/chat/useChatShortcuts.ts
-index c2c609bc..70ec0abf 100644
 --- a/apps/web/src/components/chat/useChatShortcuts.ts
 +++ b/apps/web/src/components/chat/useChatShortcuts.ts
-@@ -26,6 +26,8 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
+@@ -42,6 +42,8 @@
  const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
    "rightPanel.toggle",
    "rightPanel.switch",
@@ -301,20 +288,18 @@ index c2c609bc..70ec0abf 100644
    "rightPanel.close",
    "rightPanel.toggleMaximized",
  ]);
-diff --git a/apps/web/src/components/chat/useRightPanelActions.ts b/apps/web/src/components/chat/useRightPanelActions.ts
-index bf3631e3..6b13ca60 100644
 --- a/apps/web/src/components/chat/useRightPanelActions.ts
 +++ b/apps/web/src/components/chat/useRightPanelActions.ts
-@@ -24,7 +24,7 @@ import {
-   type RightPanelSurface,
-   useRightPanelStore,
+@@ -32,7 +32,7 @@
+   withPullRequestUrlHost,
  } from "../../rightPanelStore";
+ import { closeRightPanel } from "../../lib/closeRightPanel";
 -import { switchRightPanel } from "../../lib/rightPanelSwitch";
 +import { adjacentRightPanelSurface, switchRightPanel } from "../../lib/rightPanelSwitch";
  import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
- import { setActivePreviewTab } from "../../previewStateStore";
+ import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
  import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
-@@ -251,6 +251,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -285,6 +285,15 @@
    const switchRightPanelFromPanelStable = useStableCallback(() => {
      if (activeThreadRef) switchRightPanel(activeThreadRef, { fromPanel: true });
    });
@@ -330,7 +315,7 @@ index bf3631e3..6b13ca60 100644
    const toggleThreadPanel = () => {
      if (!activeThreadRef) return;
      const store = useRightPanelStore.getState();
-@@ -334,6 +343,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -367,6 +376,8 @@
        if (!activeThreadRef) return false;
        if (!event.repeat) switchRightPanel(activeThreadRef);
      },
@@ -339,7 +324,7 @@ index bf3631e3..6b13ca60 100644
      "rightPanel.toggleMaximized": ({ event }) => {
        if (!event.repeat) toggleRightPanelMaximized();
      },
-@@ -363,6 +374,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -394,6 +405,7 @@
      onToggleDiffStable,
      openChangesFromThreadPanelStable,
      openFileSurfaceStable,
@@ -347,11 +332,9 @@ index bf3631e3..6b13ca60 100644
      switchRightPanelFromPanelStable,
      toggleRightPanelMaximizedStable,
      toggleRightPanelStable,
-diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index cb5571b6..6edbe017 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-@@ -65,6 +65,8 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+@@ -82,6 +82,8 @@
    "sidebar.toggle",
    "rightPanel.toggle",
    "rightPanel.switch",
@@ -360,11 +343,9 @@ index cb5571b6..6edbe017 100644
    "rightPanel.toggleMaximized",
    "threadPanel.toggle",
    "terminal.toggle",
-diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index 14a3c8f2..7e216a75 100644
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-@@ -71,6 +71,7 @@ const CORE_WHEN_VARIABLES = [
+@@ -78,6 +78,7 @@
    "terminalFocus",
    "terminalOpen",
    "previewOpen",
@@ -372,7 +353,7 @@ index 14a3c8f2..7e216a75 100644
    "composerEmpty",
    "isWeb",
    "isDesktop",
-@@ -475,6 +476,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+@@ -587,6 +588,8 @@
    "terminal.next": msg("Terminal: Next"),
    "rightPanel.toggle": msg("Right Panel: Toggle"),
    "rightPanel.switch": msg("Right Panel: Switch Between Chat and Panel"),
@@ -381,8 +362,36 @@ index 14a3c8f2..7e216a75 100644
    "rightPanel.new": msg("Right Panel: New"),
    "threadPanel.toggle": msg("Thread Panel: Toggle"),
    "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
-diff --git a/apps/web/src/lib/rightPanelSwitch.ts b/apps/web/src/lib/rightPanelSwitch.ts
-index 79c8b881..9b766c68 100644
+--- a/docs/user/keybindings.md
++++ b/docs/user/keybindings.md
+@@ -66,7 +66,7 @@
+
+ ### When conditions
+
+-Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
++Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `rightPanelFocus`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+
+ Combine with `!`, `&&`, `||`, and parentheses:
+
+@@ -91,6 +91,7 @@
+ - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
+ - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
+ - `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
++- `rightPanel.previousTab` / `rightPanel.nextTab`: Goes to the tab left or right of the active one in an open right panel, wrapping around at the ends (unbound by default). Bind with `rightPanelFocus || !editableFocus` to leave the key to text boxes outside the panel.
+ - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+ - On desktop, `Ctrl+Tab` (`thread.next`) and `Ctrl+Shift+Tab` (`thread.previous`) cycle through the sidebar in the same order as `mod+1` through `mod+9`. Browsers reserve these shortcuts for tabs.
+ - To switch by visit history, assign shortcuts to `thread.recent.next` and `thread.recent.previous` in **Settings → Keybindings**. With a Ctrl shortcut, hold Ctrl to see the list, press Tab to move, then release Ctrl to open the selected thread. Press Escape to cancel.
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -77,6 +77,8 @@
+   "terminal.next",
+   "rightPanel.toggle",
+   "rightPanel.switch",
++  "rightPanel.previousTab",
++  "rightPanel.nextTab",
+   "rightPanel.new",
+   "threadPanel.toggle",
+   "rightPanel.toggleMaximized",
 --- a/apps/web/src/lib/rightPanelSwitch.ts
 +++ b/apps/web/src/lib/rightPanelSwitch.ts
 @@ -1,6 +1,11 @@
@@ -398,17 +407,18 @@ index 79c8b881..9b766c68 100644
  import { isPreviewFocused } from "./previewFocus";
  import { focusActivePanelTerminal } from "./terminalFocus";
  import {
-@@ -10,12 +15,39 @@ import {
+@@ -10,10 +15,37 @@
  } from "./workspaceFocus";
- 
+
  /** A side chat nests chat areas inside the panel, so any panel ancestor counts. */
 -function isRightPanelFocused(): boolean {
-+export function isRightPanelFocused(): boolean {
++export function isRightPanelFocused(doc: Document = document): boolean {
    return (
-     isPreviewFocused() || document.activeElement?.closest('[data-workspace-area="panel"]') != null
+-    isPreviewFocused() || document.activeElement?.closest('[data-workspace-area="panel"]') != null
++    isPreviewFocused(doc) || doc.activeElement?.closest('[data-workspace-area="panel"]') != null
    );
- }
- 
++}
++
 +/** The sheet shown in narrow layouts. It is itself a dialog, so it counts as holding focus. */
 +function isSheet(panel: ThreadRightPanelState): boolean {
 +  return (
@@ -434,12 +444,10 @@ index 79c8b881..9b766c68 100644
 +  if (index === -1 || surfaces.length < 2) return null;
 +  const step = direction === "previous" ? -1 : 1;
 +  return surfaces[(index + step + surfaces.length) % surfaces.length] ?? null;
-+}
-+
+ }
+
  /**
-  * Switches between the chat and the right panel, for `rightPanel.switch`.
-  *
-@@ -35,9 +67,7 @@ export function switchRightPanel(
+@@ -35,9 +67,7 @@
    const store = useRightPanelStore.getState();
    const panel = selectThreadRightPanelState(store.byThreadKey, threadRef);
    const maximized = panel.maximized === true;
@@ -450,37 +458,3 @@ index 79c8b881..9b766c68 100644
    if (!sheet && isWorkspaceFocusHeld()) return;
    if (!panel.isOpen) {
      store.show(threadRef);
-diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
-index 4b38635c..b764b68a 100644
---- a/docs/user/keybindings.md
-+++ b/docs/user/keybindings.md
-@@ -64,7 +64,7 @@ Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`
- 
- ### When conditions
- 
--Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
-+Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `rightPanelFocus`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
- 
- Combine with `!`, `&&`, `||`, and parentheses:
- 
-@@ -85,6 +85,7 @@ The last matching rule in `keybindings.json` wins, even across different command
- - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
- - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
- - `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
-+- `rightPanel.previousTab` / `rightPanel.nextTab`: Goes to the tab left or right of the active one in an open right panel, wrapping around at the ends (unbound by default). Bind with `rightPanelFocus || !editableFocus` to leave the key to text boxes outside the panel.
- - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
- - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
- 
-diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
-index fbc94f25..7009e789 100644
---- a/packages/contracts/src/keybindings.ts
-+++ b/packages/contracts/src/keybindings.ts
-@@ -71,6 +71,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
-   "terminal.next",
-   "rightPanel.toggle",
-   "rightPanel.switch",
-+  "rightPanel.previousTab",
-+  "rightPanel.nextTab",
-   "rightPanel.new",
-   "threadPanel.toggle",
-   "rightPanel.toggleMaximized",

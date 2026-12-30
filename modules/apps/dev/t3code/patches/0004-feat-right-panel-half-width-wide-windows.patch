@@ -5,41 +5,38 @@ space beside the sidebar instead of a narrow fixed width, whatever surface it sh
 launcher included, so picking one doesn't resize it). It follows the window and sidebar until the
 panel is resized by hand; that thread's remembered width then wins as before.
 
-diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 7ce3ed79..d5deb1a9 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -186,6 +186,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
- import {
-   RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY,
-   RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY,
-+  RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION,
- } from "../rightPanelLayout";
+@@ -234,7 +234,7 @@
+ import { useMediaQuery } from "../hooks/useMediaQuery";
+ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
+ import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
+-import { RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY } from "../rightPanelLayout";
++import { RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY, RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION } from "../rightPanelLayout";
  import { PopoverCreateHandle } from "./ui/popover";
  import {
-@@ -4291,6 +4292,9 @@ export default function ChatView(props: ChatViewProps) {
-           sheet={shouldUsePlanSidebarSheet}
-           workspaceLayoutElement={workspaceLayoutElement}
-           widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+   selectThreadPanelOpen,
+@@ -4986,6 +4986,9 @@
+           widthStorageKey={
+             settings.sharedPanelWidth ? undefined : `t3code:preview-panel-width:${activeThreadKey}`
+           }
 +          defaultWidthFraction={
 +            autoMaximizeRightPanel ? undefined : RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION
 +          }
            sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
            onCloseSheet={closePreviewPanelStable}
            open={rightPanelOpen}
-diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
-index 69da3a9d..f1f7f475 100644
 --- a/apps/web/src/components/chat/ChatRightPanel.tsx
 +++ b/apps/web/src/components/chat/ChatRightPanel.tsx
-@@ -7,6 +7,7 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
+@@ -20,6 +20,7 @@
    readonly maximized: boolean;
    readonly workspaceLayoutElement: HTMLElement | null;
-   readonly widthStorageKey: string;
+   readonly widthStorageKey: string | undefined;
 +  readonly defaultWidthFraction: number | undefined;
    readonly sheetAnimationDurationMs: number;
    readonly onCloseSheet: () => void;
  };
-@@ -21,6 +22,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+@@ -35,6 +36,7 @@
      sheet,
      workspaceLayoutElement,
      widthStorageKey,
@@ -47,19 +44,17 @@ index 69da3a9d..f1f7f475 100644
      sheetAnimationDurationMs,
      onCloseSheet,
      maximized,
-@@ -30,6 +32,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+@@ -44,6 +46,7 @@
    const inlineSize = usePreviewPanelInlineSize({
      container: workspaceLayoutElement,
      widthStorageKey,
 +    defaultWidthFraction,
    });
-   if (!sheet) {
-     return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
-diff --git a/apps/web/src/hooks/usePreviewPanelInlineSize.ts b/apps/web/src/hooks/usePreviewPanelInlineSize.ts
-index 8881f531..caa283b6 100644
+   const previewState = useThreadPreviewState(threadRef);
+   const resolvePreviewRuntimeTabId = (tabId: string) =>
 --- a/apps/web/src/hooks/usePreviewPanelInlineSize.ts
 +++ b/apps/web/src/hooks/usePreviewPanelInlineSize.ts
-@@ -22,17 +22,21 @@ export function usePreviewPanelInlineSize(
+@@ -22,17 +22,21 @@
      readonly enabled?: boolean | undefined;
      readonly widthStorageKey?: string | undefined;
      readonly defaultWidth?: number | undefined;
@@ -82,26 +77,24 @@ index 8881f531..caa283b6 100644
      minWidth: PREVIEW_PANEL_MIN_WIDTH,
      maxWidth,
      edge: "left",
-@@ -44,6 +48,11 @@ export function usePreviewPanelInlineSize(
-     // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
-     const measure = () => {
-       setMaxWidth(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
+@@ -46,6 +50,11 @@
+     let rowWidth: number | undefined;
+     const updateMaxWidth = () => {
+       setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
 +      setFractionWidth(
-+        defaultWidthFraction === undefined || !row
++        defaultWidthFraction === undefined || rowWidth === undefined
 +          ? null
-+          : Math.floor(row.clientWidth * defaultWidthFraction),
++          : Math.floor(rowWidth * defaultWidthFraction),
 +      );
      };
-     measure();
      let frame = 0;
-diff --git a/apps/web/src/rightPanelLayout.ts b/apps/web/src/rightPanelLayout.ts
-index 828d6662..35b2b4bb 100644
+     const onResize = () => {
 --- a/apps/web/src/rightPanelLayout.ts
 +++ b/apps/web/src/rightPanelLayout.ts
-@@ -3,4 +3,7 @@ export const RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY = "(max-width: 980px)";
+@@ -3,4 +3,7 @@
  /** Windows this narrow open the right panel maximized, so it isn't squeezed beside the chat. */
  export const RIGHT_PANEL_AUTO_MAXIMIZE_MEDIA_QUERY = "(max-width: 1920px)";
- 
+
 +/** In wider windows the right panel instead defaults to this share of the space beside the sidebar. */
 +export const RIGHT_PANEL_WIDE_DEFAULT_WIDTH_FRACTION = 0.5;
 +

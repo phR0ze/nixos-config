@@ -5,26 +5,23 @@ whatever has focus, so programs in the terminal (Vim, Emacs, ...) never see it. 
 reports whether a terminal has focus, and while one does, Ctrl+Q skips both and reaches it.
 Elsewhere Ctrl+Q quits as before; Cmd+Q on macOS is unaffected.
 
-diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index d590591f..2593e548 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -16,6 +16,7 @@ export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
+@@ -21,6 +21,7 @@
  export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
  export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
  export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
 +export const TERMINAL_FOCUS_CHANNEL = "desktop:terminal-focus";
+ export const SYSTEM_RESUME_CHANNEL = "desktop:system-resume";
  export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
  export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
- export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
-diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index ab472baa..2cd637b7 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -33,6 +33,24 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
- 
+@@ -34,6 +34,24 @@
+ }
+
  exposeClerkBridge({ passkeys: true });
- 
++
 +// Tell the main process whether a terminal has focus, so Ctrl+Q reaches the program running in it
 +// instead of quitting the app. Same test as the web app's isTerminalFocused().
 +let terminalFocused = false;
@@ -42,23 +39,20 @@ index ab472baa..2cd637b7 100644
 +  (event) => setTerminalFocused(isInTerminal(event.relatedTarget)),
 +  true,
 +);
-+
+
  // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
  try {
-   const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
-diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
-index 0b635528..7c7033aa 100644
 --- a/apps/desktop/src/window/DesktopWindow.ts
 +++ b/apps/desktop/src/window/DesktopWindow.ts
-@@ -33,6 +33,7 @@ import {
+@@ -34,6 +34,7 @@
    MENU_ACTION_CHANNEL,
    QUIT_SHORTCUT_CHANNEL,
    SNAP_SHOT_EVENT_CHANNEL,
 +  TERMINAL_FOCUS_CHANNEL,
+   SYSTEM_RESUME_CHANNEL,
    TRACKPAD_SCROLL_BEGIN_CHANNEL,
    TRACKPAD_SCROLL_END_CHANNEL,
-   WINDOW_FULLSCREEN_STATE_CHANNEL,
-@@ -838,15 +839,32 @@ export const make = Effect.gen(function* () {
+@@ -977,6 +978,15 @@
          void runPromise(electronApp.quit);
        },
      });
@@ -71,6 +65,12 @@ index 0b635528..7c7033aa 100644
 +    window.webContents.on("did-start-loading", () => {
 +      terminalFocused = false;
 +    });
+     window.webContents.on("did-create-window", (popout, { frameName }) => {
+       threadPopouts.set(frameName, popout);
+       // The app runs in this window's page. A covered or minimized page stops its frames,
+@@ -1071,15 +1081,23 @@
+       }
+     });
      window.webContents.on("before-input-event", (event, input) => {
 -      quitShortcutHandler(event, input);
 +      const terminalCtrlQ =
@@ -82,6 +82,7 @@ index 0b635528..7c7033aa 100644
 +        input.key.toLowerCase() === "q";
 +      if (!terminalCtrlQ) quitShortcutHandler(event, input);
        if (window.isDestroyed()) return;
+       altMenuTap?.onKey(input);
        // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
        window.webContents.setIgnoreMenuShortcuts(
 -        (environment.platform === "darwin" ? input.meta : input.control) &&

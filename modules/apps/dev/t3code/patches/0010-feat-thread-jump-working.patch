@@ -8,11 +8,9 @@ only, and holding those of `thread.jump.N` still shows them on the whole list.
 No default keys: bind them in Settings -> Keybindings or keybindings.json, with `!usagePageOpen` on
 Ctrl+Shift+1 to 4, which the Usage page uses.
 
-diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 87f43d9f..60e25c4f 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -56,6 +56,9 @@ vi.mock(import("../state/server"), async (original) => {
+@@ -81,6 +81,9 @@
    const keybindings = compileResolvedKeybindingsConfig([
      { key: "mod+1", command: "thread.jump.1" },
      { key: "mod+2", command: "thread.jump.2" },
@@ -22,10 +20,11 @@ index 87f43d9f..60e25c4f 100644
      { key: "mod+shift+[", command: "thread.previous" },
    ]);
    return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
-@@ -337,6 +340,92 @@ describe("sidebar render isolation", () => {
+@@ -427,6 +430,92 @@
+     expect(rowRenders()).toBeGreaterThan(beforeRelease);
+     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
    });
- });
- 
++
 +describe("sidebar Working jumps", () => {
 +  it("open Working threads in order, collapsed or expanded, and hint only their rows", async () => {
 +    using stack = new DisposableStack();
@@ -111,43 +110,12 @@ index 87f43d9f..60e25c4f 100644
 +    expect(hints()).toEqual([]);
 +  });
 +});
-+
- describe("sidebar thread rename", () => {
-   // regression: #35151 an untouched rename wrote back the title it opened with over a newer one
-   it.each(["{Enter}", "{Tab}"])(
-diff --git a/apps/web/src/components/Sidebar.logic.browser.test.tsx b/apps/web/src/components/Sidebar.logic.browser.test.tsx
-index a323b5ab..884004a3 100644
---- a/apps/web/src/components/Sidebar.logic.browser.test.tsx
-+++ b/apps/web/src/components/Sidebar.logic.browser.test.tsx
-@@ -9,7 +9,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
- import {
-   THREAD_JUMP_HINT_SHOW_DELAY_MS,
-   useSnoozeWakeClock,
--  useThreadJumpHintsVisible,
-+  useThreadJumpHints,
- } from "./Sidebar.logic";
- 
- const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
-@@ -47,11 +47,11 @@ const ROUTE_THREAD_REF = {
- };
- 
- function JumpHints(props: { readonly keybindings: ResolvedKeybindingsConfig }) {
--  const shown = useThreadJumpHintsVisible(props.keybindings, ROUTE_THREAD_REF);
--  return <output>{shown ? "shown" : "hidden"}</output>;
-+  const shown = useThreadJumpHints(props.keybindings, ROUTE_THREAD_REF);
-+  return <output>{shown !== null ? "shown" : "hidden"}</output>;
- }
- 
--describe("useThreadJumpHintsVisible", () => {
-+describe("useThreadJumpHints", () => {
-   it("waits for the delay again on a second hold", async () => {
-     const keybindings = compileResolvedKeybindingsConfig([
-       { key: "mod+1", command: "thread.jump.1" },
-diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index ed455797..953d19bd 100644
+
+   it("reuses the sorted Settled shelf while only an active thread changes", async () => {
+     const activeProject = project("active");
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
-@@ -48,7 +48,7 @@ import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-r
+@@ -49,7 +49,7 @@
  import { useDeadlinePassed } from "../hooks/useDeadline";
  import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
  import { isElectron } from "../env";
@@ -156,10 +124,10 @@ index ed455797..953d19bd 100644
  import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
  import { isPreviewFocused } from "../lib/previewFocus";
  import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
-@@ -749,20 +749,19 @@ function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
- /**
+@@ -986,21 +986,19 @@
   * Thread jump hints appear once the jump modifier has been held for a moment,
-  * so a quick shortcut never flashes them, and hide as soon as it is released.
+  * so a quick shortcut never flashes them, and hide as soon as it is released or
+  * the recent threads switcher opens.
 - * The snapshot is the visibility itself, so a quick shortcut never re-renders the caller.
 + * The snapshot is the shown hints themselves, so a quick shortcut never re-renders the caller.
   */
@@ -172,13 +140,14 @@ index ed455797..953d19bd 100644
 -    subscribeToThreadJumpHintInputs,
 -    () =>
 -      threadJumpModifierHold.getSnapshot() &&
+-      !isRecentThreadSwitcherOpen() &&
 -      shouldShowThreadJumpHintsForModifiers(shortcutModifierStore.getSnapshot(), keybindings, {
 -        platform: navigator.platform,
 -        context: threadShortcutContext(routeThreadRef),
 -      }),
 +): ThreadJumpHints | null {
 +  return React.useSyncExternalStore(subscribeToThreadJumpHintInputs, () =>
-+    threadJumpModifierHold.getSnapshot()
++    threadJumpModifierHold.getSnapshot() && !isRecentThreadSwitcherOpen()
 +      ? threadJumpHintsForModifiers(shortcutModifierStore.getSnapshot(), keybindings, {
 +          platform: navigator.platform,
 +          context: threadShortcutContext(routeThreadRef),
@@ -186,12 +155,10 @@ index ed455797..953d19bd 100644
 +      : null,
    );
  }
- 
-diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 5d9e0310..e7be34d7 100644
+
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -101,6 +101,8 @@ import {
+@@ -111,6 +111,8 @@
    shortcutLabelForCommand,
    threadJumpCommandForIndex,
    threadJumpIndexFromCommand,
@@ -200,8 +167,8 @@ index 5d9e0310..e7be34d7 100644
    threadTraversalDirectionFromCommand,
  } from "../keybindings";
  import { isModelPickerOpen } from "../modelPickerVisibility";
-@@ -215,7 +217,7 @@ import {
-   sortWorkingThreadsBySend,
+@@ -231,7 +233,7 @@
+   sidebarThreadKeyAtY,
    useSnoozeWakeClock,
    threadShortcutContext,
 -  useThreadJumpHintsVisible,
@@ -209,17 +176,17 @@ index 5d9e0310..e7be34d7 100644
    type SidebarListItem,
    type SidebarSection,
  } from "./Sidebar.logic";
-@@ -1480,16 +1482,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1696,16 +1698,21 @@
    const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
    const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
- 
+
 -  const jumpLabelByKey = (() => {
 -    const mapping = new Map<string, string>();
 -    for (const [index, rowKey] of orderedRowKeys.entries()) {
 -      const jumpCommand = threadJumpCommandForIndex(index);
 +  // Counted whether or not the Working section is expanded, so its jumps don't depend on that.
 +  const workingThreadKeys = workingThreads.map(threadShellKey);
-+  const jumpHints = useThreadJumpHints(keybindings, routeThreadRef);
++  const jumpHints = useThreadJumpHints(keybindings, shortcutPanelRef);
 +  const jumpLabelByKey = new Map<string, string>();
 +  if (jumpHints !== null) {
 +    const working = jumpHints === "working";
@@ -235,10 +202,10 @@ index 5d9e0310..e7be34d7 100644
 -    return mapping;
 -  })();
 +  }
- 
-   const navigateToThread = (threadRef: ScopedThreadRef) => {
+
+   const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
      if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
-@@ -2996,7 +3003,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3680,7 +3687,10 @@
        const navigateToRowKey = (targetRowKey: string | null) => {
          if (!targetRowKey) return false;
          const targetDraftId = draftIdByRowKey.get(targetRowKey);
@@ -250,27 +217,36 @@ index 5d9e0310..e7be34d7 100644
          if (targetDraftId === undefined && !targetThread) return false;
          event.preventDefault();
          event.stopPropagation();
-@@ -3016,6 +3026,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3693,7 +3703,8 @@
+       // bubble phase, because focused widgets (the SSH host suggestions) claim them.
+       const traversalDirection = capture ? threadTraversalDirectionFromCommand(command) : null;
+       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
+-      if (traversalDirection === null && jumpIndex === null) return;
++      const workingIndex = capture ? null : threadJumpWorkingIndexFromCommand(command ?? "");
++      if (traversalDirection === null && jumpIndex === null && workingIndex === null) return;
+       if (blockConfirmationShortcut(event)) return;
+       if (traversalDirection !== null) {
+         navigateToRowKey(
+@@ -3703,6 +3714,10 @@
+             direction: traversalDirection,
+           }),
          );
-         return;
-       }
-+      const workingIndex = threadJumpWorkingIndexFromCommand(command ?? "");
-+      if (workingIndex !== null) {
-+        navigateToRowKey(workingThreadKeys[workingIndex] ?? null);
 +        return;
 +      }
-       const jumpIndex = threadJumpIndexFromCommand(command ?? "");
++      if (workingIndex !== null) {
++        navigateToRowKey(workingThreadKeys[workingIndex] ?? null);
+         return;
+       }
        if (jumpIndex === null) return;
-       navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
-@@ -3031,17 +3046,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3725,17 +3740,19 @@
      routeRowKey,
-     routeThreadRef,
+     shortcutPanelRef,
      threadByKey,
 +    workingThreadKeys,
 +    workingThreads,
    ]);
- 
--  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+
+-  const showJumpHints = useThreadJumpHintsVisible(keybindings, shortcutPanelRef);
 -  const draftJumpLabelById = showJumpHints
 -    ? new Map(
 -        listedDraftIds.flatMap((id) => {
@@ -288,10 +264,10 @@ index 5d9e0310..e7be34d7 100644
 +          }),
 +        )
 +      : null;
- 
-   const handleNewThreadClick = (event?: ReactMouseEvent) => {
-     const scopedProjectRef = resolveScopedNewThreadProjectRef({
-@@ -3570,7 +3587,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+
+   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+   const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
+@@ -4145,7 +4162,7 @@
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -300,33 +276,29 @@ index 5d9e0310..e7be34d7 100644
                            environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
                            environmentMachine={
                              environmentMachineById.get(thread.environmentId) ?? "server"
-diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index 6edbe017..4b522ef1 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-@@ -5,6 +5,7 @@ import {
+@@ -12,6 +12,7 @@
+   type KeybindingShortcut,
    MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-   type ScopedThreadRef,
    THREAD_JUMP_KEYBINDING_COMMANDS,
 +  THREAD_JUMP_WORKING_KEYBINDING_COMMANDS,
- } from "@t3tools/contracts";
+ } from "@t3tools/contracts/keybindings";
  import {
    type FilePreviewScroll,
-@@ -78,6 +79,7 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+@@ -95,6 +96,7 @@
    // Only opens a dialog; the reader still has to confirm the new title there.
    "thread.rename",
    ...THREAD_JUMP_KEYBINDING_COMMANDS,
 +  ...THREAD_JUMP_WORKING_KEYBINDING_COMMANDS,
    ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
  ]);
- 
-diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index 7e216a75..5c178edf 100644
+
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-@@ -555,6 +555,11 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
+@@ -675,6 +675,11 @@
    if (raw.startsWith("thread.jump.")) {
-     return resolve(msg("Thread: Jump: {n}", { n: raw.slice("thread.jump.".length) }));
+     return resolve(msg`Thread: Jump: ${{ n: raw.slice("thread.jump.".length) }}`);
    }
 +  if (raw.startsWith("thread.jumpWorking.")) {
 +    return resolve(
@@ -334,10 +306,8 @@ index 7e216a75..5c178edf 100644
 +    );
 +  }
    if (raw.startsWith("modelPicker.jump.")) {
-     return resolve(msg("Model Picker: Jump: {n}", { n: raw.slice("modelPicker.jump.".length) }));
+     return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
    }
-diff --git a/apps/web/src/keybindings.test.ts b/apps/web/src/keybindings.test.ts
-index 72879773..90064683 100644
 --- a/apps/web/src/keybindings.test.ts
 +++ b/apps/web/src/keybindings.test.ts
 @@ -1,6 +1,7 @@
@@ -348,14 +318,15 @@ index 72879773..90064683 100644
    DEFAULT_RESOLVED_KEYBINDINGS,
    mergeWithDefaultKeybindings,
  } from "@t3tools/shared/keybindings";
-@@ -18,11 +19,14 @@ import {
-   isSidebarToggleShortcut,
+@@ -20,12 +21,15 @@
+   isTerminalFindShortcut,
    isTerminalNewShortcut,
    isTerminalSplitShortcut,
 +  isThreadNavigationShortcut,
    resolveChatShortcutCommand,
    resolveShortcutCommand,
 -  shouldShowThreadJumpHintsForModifiers,
+   shortcutContextForCommand,
    shortcutLabelForCommand,
    terminalNavigationShortcutData,
 +  threadJumpHintsForModifiers,
@@ -363,30 +334,27 @@ index 72879773..90064683 100644
 +  threadJumpWorkingIndexFromCommand,
    type ShortcutEventLike,
  } from "./keybindings";
- 
-@@ -348,20 +352,57 @@ describe("shortcutLabelForCommand", () => {
- 
+
+@@ -279,6 +283,58 @@
+ });
+
  describe("thread navigation helpers", () => {
-   it("never shows jump hints while the terminal is focused, even with an unrestricted binding", () => {
--    assert.isFalse(
--      shouldShowThreadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_BINDINGS, {
++  it("never shows jump hints while the terminal is focused, even with an unrestricted binding", () => {
 +    assert.isNull(
 +      threadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_BINDINGS, {
-         platform: "MacIntel",
-         context: { terminalFocus: true },
-       }),
-     );
--    assert.isTrue(
--      shouldShowThreadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_BINDINGS, {
++        platform: "MacIntel",
++        context: { terminalFocus: true },
++      }),
++    );
 +    assert.strictEqual(
 +      threadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_BINDINGS, {
-         platform: "MacIntel",
-         context: { terminalFocus: false },
-       }),
++        platform: "MacIntel",
++        context: { terminalFocus: false },
++      }),
 +      "threads",
-     );
-   });
- 
++    );
++  });
++
 +  it("tells Working jumps from thread jumps by the held modifiers", () => {
 +    const bindings = compileResolvedKeybindingsConfig([
 +      { key: "mod+1", command: "thread.jump.1" },
@@ -426,7 +394,7 @@ index 72879773..90064683 100644
    it("keeps default thread jumps off the web so the browser can switch tabs", () => {
      const input = event({ key: "1", metaKey: true });
      assert.isNull(
-@@ -377,25 +418,18 @@ describe("thread navigation helpers", () => {
+@@ -294,25 +350,18 @@
        }),
        "thread.jump.1",
      );
@@ -439,12 +407,7 @@ index 72879773..90064683 100644
 -          context: { isDesktop: false },
 -        },
 -      ),
-+    assert.isNull(
-+      threadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
-+        platform: "MacIntel",
-+        context: { isDesktop: false },
-+      }),
-     );
+-    );
 -    assert.isTrue(
 -      shouldShowThreadJumpHintsForModifiers(
 -        event({ metaKey: true }),
@@ -454,6 +417,12 @@ index 72879773..90064683 100644
 -          context: { isDesktop: true },
 -        },
 -      ),
++    assert.isNull(
++      threadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
++        platform: "MacIntel",
++        context: { isDesktop: false },
++      }),
++    );
 +    assert.strictEqual(
 +      threadJumpHintsForModifiers(event({ metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
 +        platform: "MacIntel",
@@ -463,25 +432,23 @@ index 72879773..90064683 100644
      );
    });
  });
-diff --git a/apps/web/src/keybindings.ts b/apps/web/src/keybindings.ts
-index f1d45c07..e052834e 100644
 --- a/apps/web/src/keybindings.ts
 +++ b/apps/web/src/keybindings.ts
-@@ -6,8 +6,10 @@ import {
-   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+@@ -4,8 +4,10 @@
+   type KeybindingWhenNode,
+   type ResolvedKeybindingRule,
    type ResolvedKeybindingsConfig,
-   THREAD_JUMP_KEYBINDING_COMMANDS,
 +  THREAD_JUMP_WORKING_KEYBINDING_COMMANDS,
    type ModelPickerJumpKeybindingCommand,
    type ThreadJumpKeybindingCommand,
 +  type ThreadJumpWorkingKeybindingCommand,
- } from "@t3tools/contracts";
- import {
-   isMacPlatform,
-@@ -301,6 +303,19 @@ export function threadJumpIndexFromCommand(command: string): number | null {
+   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+   THREAD_JUMP_KEYBINDING_COMMANDS,
+ } from "@t3tools/contracts/keybindings";
+@@ -450,6 +452,19 @@
    return index === -1 ? null : index;
  }
- 
+
 +export function threadJumpWorkingCommandForIndex(
 +  index: number,
 +): ThreadJumpWorkingKeybindingCommand | null {
@@ -498,17 +465,20 @@ index f1d45c07..e052834e 100644
  export function threadTraversalDirectionFromCommand(
    command: string | null,
  ): "previous" | "next" | null {
-@@ -317,31 +332,34 @@ export function isThreadNavigationShortcut(
+@@ -466,31 +481,34 @@
    const command = resolveShortcutCommand(event, keybindings, options);
    return (
      threadTraversalDirectionFromCommand(command) !== null ||
 -    threadJumpIndexFromCommand(command ?? "") !== null
+-  );
+-}
+-
+-export function shouldShowThreadJumpHintsForModifiers(
 +    threadJumpIndexFromCommand(command ?? "") !== null ||
 +    threadJumpWorkingIndexFromCommand(command ?? "") !== null
-   );
- }
- 
--export function shouldShowThreadJumpHintsForModifiers(
++  );
++}
++
 +export type ThreadJumpHints = "threads" | "working";
 +
 +/** Which jumps the held modifiers lead to, or null for neither. */
@@ -523,7 +493,7 @@ index f1d45c07..e052834e 100644
 -    return false;
 +    return null;
    }
- 
+
    const platform = resolvePlatform(options);
 -
 -  for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) {
@@ -545,28 +515,25 @@ index f1d45c07..e052834e 100644
 +  if (leadsToAny(THREAD_JUMP_WORKING_KEYBINDING_COMMANDS)) return "working";
 +  return null;
  }
- 
+
  export function modelPickerJumpCommandForIndex(
-diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
-index b764b68a..6682f598 100644
 --- a/docs/user/keybindings.md
 +++ b/docs/user/keybindings.md
-@@ -82,6 +82,7 @@ The last matching rule in `keybindings.json` wins, even across different command
- 
- - `thread.stop`: Interrupts the running turn (unbound by default).
+@@ -85,6 +85,7 @@
+ - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+ - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
  - `thread.rename`: Renames the open thread in a dialog, wherever focus is (unbound by default). Bind it with `!terminalFocus` to leave the key to terminal programs.
 +- `thread.jumpWorking.1`–`thread.jumpWorking.9`: Open the first nine threads of the sidebar's Working section, collapsed or not (unbound by default).
  - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
- - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
- - `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
-diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
-index 7009e789..779c54c6 100644
+ - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
+ - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 --- a/packages/contracts/src/keybindings.ts
 +++ b/packages/contracts/src/keybindings.ts
-@@ -20,6 +20,21 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
+@@ -19,6 +19,21 @@
+   "thread.jump.9",
  ] as const;
  export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
- 
++
 +/** Jumps counting only the sidebar's Working section. */
 +export const THREAD_JUMP_WORKING_KEYBINDING_COMMANDS = [
 +  "thread.jumpWorking.1",
@@ -581,15 +548,14 @@ index 7009e789..779c54c6 100644
 +] as const;
 +export type ThreadJumpWorkingKeybindingCommand =
 +  (typeof THREAD_JUMP_WORKING_KEYBINDING_COMMANDS)[number];
-+
+
  export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
    "modelPicker.jump.1",
-   "modelPicker.jump.2",
-@@ -47,6 +62,7 @@ const THREAD_KEYBINDING_COMMANDS = [
+@@ -53,6 +68,7 @@
    "thread.regenerateTitle",
    "thread.undo",
    ...THREAD_JUMP_KEYBINDING_COMMANDS,
 +  ...THREAD_JUMP_WORKING_KEYBINDING_COMMANDS,
  ] as const;
- 
+
  const MODEL_PICKER_KEYBINDING_COMMANDS = [

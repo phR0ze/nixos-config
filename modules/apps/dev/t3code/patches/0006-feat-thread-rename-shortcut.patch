@@ -12,11 +12,9 @@ terminal programs by binding it with `!terminalFocus`.
 
 No default key: bind it in Settings -> Keybindings or keybindings.json.
 
-diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index 7b230a44..4d8c920c 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
-@@ -1003,6 +1003,17 @@ describe("PreviewManager", () => {
+@@ -876,6 +876,17 @@
          );
          expect(focus).toHaveBeenCalledTimes(2);
          expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "rightPanel.switch");
@@ -32,25 +30,18 @@ index 7b230a44..4d8c920c 100644
 +        expect(focus).toHaveBeenCalledTimes(3);
 +        expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.rename");
          send.mockClear();
-         yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
- 
-diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index 0326447b..a0a89c3e 100644
+         focus.mockClear();
+         yield* manager.setForwardedShortcuts([
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
-@@ -1607,7 +1607,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-             forwarded.command === "workspace.focusNext" ||
-             forwarded.command === "workspace.focusPrevious" ||
+@@ -1693,6 +1693,7 @@
              forwarded.command === "preview.focusUrl" ||
--            forwarded.command === "rightPanel.switch"
-+            forwarded.command === "rightPanel.switch" ||
-+            forwarded.command === "thread.rename"
+             forwarded.command === "rightPanel.toggle" ||
+             forwarded.command === "rightPanel.switch" ||
++            forwarded.command === "thread.rename" ||
+             forwarded.command === "thread.copyReference"
            ) {
              // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
-             host.focus();
-diff --git a/apps/web/src/components/RenameThreadDialog.browser.test.tsx b/apps/web/src/components/RenameThreadDialog.browser.test.tsx
-new file mode 100644
-index 00000000..5a8ed49a
 --- /dev/null
 +++ b/apps/web/src/components/RenameThreadDialog.browser.test.tsx
 @@ -0,0 +1,248 @@
@@ -302,9 +293,6 @@ index 00000000..5a8ed49a
 +    await expect.element(composer).toHaveFocus();
 +  });
 +});
-diff --git a/apps/web/src/components/RenameThreadDialog.tsx b/apps/web/src/components/RenameThreadDialog.tsx
-new file mode 100644
-index 00000000..1ea84ea2
 --- /dev/null
 +++ b/apps/web/src/components/RenameThreadDialog.tsx
 @@ -0,0 +1,209 @@
@@ -517,23 +505,19 @@ index 00000000..1ea84ea2
 +    </Dialog>
 +  );
 +}
-diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
-index 2cc48346..37bd08b1 100644
 --- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
 +++ b/apps/web/src/components/ReopenClosedViewShortcut.tsx
-@@ -66,6 +66,7 @@ const PREVIEW_FORWARDED_COMMANDS = [
+@@ -74,6 +74,7 @@
    "rightPanel.toggleMaximized",
    "rightPanel.new",
    "rightPanel.close",
 +  "thread.rename",
+   "thread.copyReference",
    "preview.focusUrl",
    "preview.zoomIn",
-   "preview.zoomOut",
-diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index 99ef2083..cb5571b6 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-@@ -73,6 +73,8 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+@@ -90,6 +90,8 @@
    "navigation.forward",
    "thread.previous",
    "thread.next",
@@ -542,46 +526,40 @@ index 99ef2083..cb5571b6 100644
    ...THREAD_JUMP_KEYBINDING_COMMANDS,
    ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
  ]);
-diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index 21a4f263..14a3c8f2 100644
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-@@ -516,6 +516,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
-   "thread.next": msg("Thread: Next"),
+@@ -632,6 +632,7 @@
+   "thread.toggleRead": msg("Thread: Toggle Read/Unread"),
    "thread.settle": msg("Thread: Settle"),
    "thread.pin": msg("Thread: Pin"),
 +  "thread.rename": msg("Thread: Rename"),
+   "thread.popout": msg("Thread: Pop Out into Window"),
    "thread.regenerateTitle": msg("Thread: Regenerate Title"),
    "thread.undo": msg("Thread: Undo"),
- };
-diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 4ddab939..e95c4003 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -32,6 +32,7 @@ import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
+@@ -38,6 +38,7 @@
  import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
  import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
  import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 +import { RenameThreadDialogHost } from "../components/RenameThreadDialog";
  import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
+ import { isShellLessPage } from "../components/sidebar/mainAppLocation";
  import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
- import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
-@@ -204,6 +205,7 @@ function RootRouteBranch() {
+@@ -213,6 +214,7 @@
        <SshPasswordPromptDialog />
        <SnapShotCoordinator />
        <ReopenClosedViewShortcut />
 +      <RenameThreadDialogHost />
+       {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
        <ConfirmDialogHost />
        <WorktreeLayoutApprovalDialogHost />
-       <CustomSnoozeDialogHost />
-diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
-index 2492943d..c91365e1 100644
 --- a/apps/web/src/state/entities.ts
 +++ b/apps/web/src/state/entities.ts
-@@ -357,6 +357,14 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell |
+@@ -550,6 +550,14 @@
    return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
  }
- 
+
 +/** Idle subagent threads have no shell; an open one's title is in its detail. */
 +export function readThreadTitle(ref: ScopedThreadRef): string | null {
 +  const shell = readThreadShell(ref);
@@ -593,27 +571,23 @@ index 2492943d..c91365e1 100644
  export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
    return waitForAtomValue({
      registry: appAtomRegistry,
-diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
-index 5456efd1..4b38635c 100644
 --- a/docs/user/keybindings.md
 +++ b/docs/user/keybindings.md
-@@ -81,6 +81,7 @@ The last matching rule in `keybindings.json` wins, even across different command
- ## Commands with special behavior
- 
- - `thread.stop`: Interrupts the running turn (unbound by default).
+@@ -84,6 +84,7 @@
+
+ - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+ - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 +- `thread.rename`: Renames the open thread in a dialog, wherever focus is (unbound by default). Bind it with `!terminalFocus` to leave the key to terminal programs.
  - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
- - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
- - `rightPanel.switch`: Switches between the chat and the right panel (unbound by default). Moves focus when they are side by side, hides a maximized panel, and shows a hidden one again.
-diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
-index aba15125..fbc94f25 100644
+ - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
+ - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 --- a/packages/contracts/src/keybindings.ts
 +++ b/packages/contracts/src/keybindings.ts
-@@ -43,6 +43,7 @@ const THREAD_KEYBINDING_COMMANDS = [
-   "thread.copyReference",
+@@ -48,6 +48,7 @@
+   "thread.toggleRead",
    "thread.settle",
    "thread.pin",
 +  "thread.rename",
+   "thread.popout",
    "thread.regenerateTitle",
    "thread.undo",
-   ...THREAD_JUMP_KEYBINDING_COMMANDS,

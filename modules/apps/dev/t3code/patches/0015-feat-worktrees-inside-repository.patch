@@ -10,11 +10,9 @@ whose folder is no longer linked into itself. Restoring, rolling back and cleani
 worktrees in an existing <repository>/.worktrees folder as managed. Absolute and empty settings
 behave as before; `..` escapes are refused.
 
-diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
-index 31c7f24f..abd1405d 100644
 --- a/apps/server/src/storageCleanup.ts
 +++ b/apps/server/src/storageCleanup.ts
-@@ -57,7 +57,11 @@ import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
+@@ -67,7 +67,11 @@
  import { forkParked } from "./serverActivation.ts";
  import * as Settings from "./serverSettings.ts";
  import * as TerminalManager from "./terminal/Manager.ts";
@@ -27,7 +25,7 @@ index 31c7f24f..abd1405d 100644
  import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
  import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
  import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
-@@ -1224,19 +1228,30 @@ const make = Effect.gen(function* () {
+@@ -1686,19 +1690,30 @@
      // copied settings can point at the developer's real worktrees.
      const isWorktreeDevHome =
        (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
@@ -67,11 +65,9 @@ index 31c7f24f..abd1405d 100644
      }
      const scratchRoot = yield* fs
        .realPath(scratchFolderRoot(config.baseDir, path))
-diff --git a/apps/server/src/vcs/GitVcsDriverCore.test.ts b/apps/server/src/vcs/GitVcsDriverCore.test.ts
-index 10efd16d..d23d7435 100644
 --- a/apps/server/src/vcs/GitVcsDriverCore.test.ts
 +++ b/apps/server/src/vcs/GitVcsDriverCore.test.ts
-@@ -8421,7 +8421,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
+@@ -9487,7 +9487,7 @@
          const error = yield* driver
            .createWorktree(
              { cwd, path: null, refName: initialBranch, newRefName: "feature/relative-dir" },
@@ -80,10 +76,13 @@ index 10efd16d..d23d7435 100644
            )
            .pipe(Effect.flip);
          assert.match(error.detail, /must be an absolute folder on this machine/);
-@@ -8436,6 +8436,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
-       }),
-     );
- 
+@@ -9499,6 +9499,40 @@
+           )
+           .pipe(Effect.flip);
+         assert.match(rootError.detail, /not a drive root/);
++      }),
++    );
++
 +    it.effect("creates worktrees inside the main checkout for a relative location", () =>
 +      Effect.gen(function* () {
 +        const fileSystem = yield* FileSystem.FileSystem;
@@ -115,20 +114,15 @@ index 10efd16d..d23d7435 100644
 +          pathService.join(cwd, ".git", "info", "exclude"),
 +        );
 +        assert.equal(exclude.split("\n").filter((line) => line === "/.worktrees/").length, 1);
-+      }),
-+    );
-+
-     it.effect(
-       "keeps generated paths distinct across branch spellings and equal repository basenames",
-       () =>
-diff --git a/apps/server/src/vcs/GitVcsDriverCore.ts b/apps/server/src/vcs/GitVcsDriverCore.ts
-index 20e31077..f2879c7f 100644
+       }),
+     );
+
 --- a/apps/server/src/vcs/GitVcsDriverCore.ts
 +++ b/apps/server/src/vcs/GitVcsDriverCore.ts
-@@ -52,7 +52,12 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
- import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
+@@ -78,7 +78,12 @@
+ } from "./VcsProcess.ts";
  import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
- import { removeLinkedWorktree } from "./worktreeRemoval.ts";
+ import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 -import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 +import {
 +  excludeWorktreesFolder,
@@ -139,10 +133,12 @@ index 20e31077..f2879c7f 100644
  import {
    parseRemoteNames,
    parseRemoteNamesInGitOrder,
-@@ -6605,29 +6610,48 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function*
-     const repoName = path.basename(path.resolve(input.cwd));
-     let worktreePath = input.path;
-     if (worktreePath == null) {
+@@ -10904,31 +10909,49 @@
+     const targetBranch = input.newRefName ?? input.refName;
+     const resolveWorktreePath = Effect.gen(function* () {
+       if (input.path != null) return input.path;
+-      // Resolve sub/.. before taking the basename.
+       const repoName = path.basename(path.resolve(input.cwd));
 -      const parentDir = resolveWorktreesDirectory(
 -        options?.worktreesDirectory ?? "",
 -        worktreesDir,
@@ -150,7 +146,7 @@ index 20e31077..f2879c7f 100644
 -        yield* HostProcess.HomeDirectory,
 -      );
 -      if (parentDir === null) {
-+      const commonDir = yield* readGitCommonDir(input.cwd);
++      const commonDir = yield* resolveCommonDir;
 +      // A relative location sits in the main checkout, even when started from one of its worktrees.
 +      const repositoryRoot =
 +        commonDir !== null && path.basename(commonDir) === ".git"
@@ -168,13 +164,15 @@ index 20e31077..f2879c7f 100644
 +          detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root, or a folder inside each repository such as .worktrees. Change it in Settings → Worktrees.`,
          });
        }
--      const identity = `${yield* readGitCommonDir(input.cwd)}\0${targetBranch}`;
+-      const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
 -      const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
 -      // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
 -      let prefix = "";
 -      for (const character of targetBranch.replace(/\//g, "-")) {
 -        if (Buffer.byteLength(prefix + character) > 23) break;
 -        prefix += character;
+-      }
+-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
 +      let basePath: string;
 +      if (parent.inRepository) {
 +        // Side by side and named by branch: <repository>/.worktrees/<branch>.
@@ -199,16 +197,33 @@ index 20e31077..f2879c7f 100644
 +          repoName,
 +          `${prefix}-${Hex.encode(hash).slice(0, 16)}`,
 +        );
-       }
--      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
-       // The name is stable per branch, so a folder left by an earlier worktree must not block it.
-       worktreePath = basePath;
-       for (
-diff --git a/apps/server/src/workspace/TaskFolders.ts b/apps/server/src/workspace/TaskFolders.ts
-index a1fcc15f..25c75270 100644
++      }
+       return basePath;
+     });
+     const newRefName = input.newRefName;
+@@ -11235,9 +11258,17 @@
+         (yield* resolveCommit({ cwd, revision: input.refName }));
+       const home = yield* HostProcess.HomeDirectory;
+       const custom = options?.worktreesDirectory ?? "";
+-      const parent = resolveWorktreesDirectory(custom, worktreesDir, path, home) ?? worktreesDir;
++      const commonDir = yield* readGitCommonDir(cwd);
++      const repositoryRoot =
++        commonDir !== null && path.basename(commonDir) === ".git"
++          ? path.dirname(commonDir)
++          : path.resolve(cwd);
++      const parent = resolveWorktreeParent(custom, worktreesDir, repositoryRoot, path, home);
+       // Beside the final one, so moving it never leaves the drive or needs a new folder.
+-      const folder = path.join(parent, path.basename(cwd), `.early-${yield* random.uuidV4()}`);
++      const directory = parent?.inRepository
++        ? parent.directory
++        : path.join(parent?.directory ?? worktreesDir, path.basename(cwd));
++      const folder = path.join(directory, `.early-${yield* random.uuidV4()}`);
+       const unused = `${folder}-unused`;
+       const early = makeEarlyWorktree(folder, commitSha);
+       earlyWorktrees.set(cwd, early);
 --- a/apps/server/src/workspace/TaskFolders.ts
 +++ b/apps/server/src/workspace/TaskFolders.ts
-@@ -51,7 +51,12 @@ import {
+@@ -65,7 +65,12 @@
    removeEmptyDirectory,
    type RemoveEmptyDirectoryError,
  } from "../vcs/removeEmptyDirectory.ts";
@@ -222,16 +237,16 @@ index a1fcc15f..25c75270 100644
  import { isWithinRoot } from "./KnownWorkspaces.ts";
  import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
  import * as TaskFolderStore from "./TaskFolderStore.ts";
-@@ -737,6 +742,8 @@ const make = Effect.gen(function* () {
+@@ -924,6 +929,8 @@
          const entry = path.join(source, name);
          const link = path.join(target, name);
-         if (name === ".git" || name === skip || trackedRepositories.includes(entry)) continue;
+         if (name === ".git" || trackedRepositories.includes(entry)) continue;
 +        // The folder holding this task folder (a relative worktree location) must not link to itself.
 +        if (isWithinRoot(path, target, entry)) continue;
          if (yield* exists(link)) continue;
          if (trackedRepositories.some((repository) => isWithinRoot(path, repository, entry))) {
            yield* linkFolder(entry, link, trackedRepositories);
-@@ -809,35 +816,45 @@ const make = Effect.gen(function* () {
+@@ -997,35 +1004,45 @@
      taskPlan: TaskFolderPlan,
      branch: string,
    ) {
@@ -299,9 +314,6 @@ index a1fcc15f..25c75270 100644
      const allocateFailed = fail("create", "Could not create the worktree folder");
      yield* fileSystem
        .makeDirectory(path.dirname(base), { recursive: true })
-diff --git a/apps/server/src/worktreesDirectory.test.ts b/apps/server/src/worktreesDirectory.test.ts
-new file mode 100644
-index 00000000..be84126e
 --- /dev/null
 +++ b/apps/server/src/worktreesDirectory.test.ts
 @@ -0,0 +1,66 @@
@@ -371,8 +383,6 @@ index 00000000..be84126e
 +    assert.isFalse(yield* isManaged(path.join(repository, "other", "feature-x")));
 +  }).pipe(Effect.scoped, Effect.provide(layer(".worktrees"))),
 +);
-diff --git a/apps/server/src/worktreesDirectory.ts b/apps/server/src/worktreesDirectory.ts
-index e8464eb0..adf8df72 100644
 --- a/apps/server/src/worktreesDirectory.ts
 +++ b/apps/server/src/worktreesDirectory.ts
 @@ -1,6 +1,7 @@
@@ -381,12 +391,13 @@ index e8464eb0..adf8df72 100644
  import * as FileSystem from "effect/FileSystem";
 +import * as Option from "effect/Option";
  import * as Path from "effect/Path";
- 
+
  import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-@@ -22,6 +23,107 @@ export function resolveWorktreesDirectory(
+@@ -21,6 +22,107 @@
+   const resolved = path.resolve(expanded);
    return isFilesystemRoot(resolved, path) ? null : resolved;
  }
- 
++
 +/**
 + * A relative setting such as `.worktrees`, normalized: a folder inside each repository rather than
 + * one shared folder. Null for absolute or empty settings, `..` escapes and synced foreign-platform
@@ -487,11 +498,10 @@ index e8464eb0..adf8df72 100644
 +  // Best effort: a worktree that shows as untracked beats one that was never made.
 +  Effect.ignoreCause({ log: true }),
 +);
-+
+
  /** Callers re-check after resolving symlinks: a link can point at a root. */
  export function isFilesystemRoot(directory: string, path: Path.Path): boolean {
-   return path.dirname(directory) === directory;
-@@ -73,16 +175,24 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
+@@ -73,16 +175,24 @@
          previousWorktreesDirectories: [],
        })),
      );
@@ -522,16 +532,14 @@ index e8464eb0..adf8df72 100644
      return roots.some((root) => {
        if (isFilesystemRoot(root, path)) return false;
        const relative = path.relative(root, candidate);
-diff --git a/apps/web/src/components/settings/StorageSettings.tsx b/apps/web/src/components/settings/StorageSettings.tsx
-index 71c75c99..306e1111 100644
 --- a/apps/web/src/components/settings/StorageSettings.tsx
 +++ b/apps/web/src/components/settings/StorageSettings.tsx
-@@ -73,7 +73,7 @@ export function WorktreesDirectoryRow() {
+@@ -74,7 +74,7 @@
+   return (
      <SettingsRow
        {...setting("storage-worktrees-location")}
-       description={gt(
--        "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
-+        "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. A relative folder such as .worktrees goes inside each repository, with one folder per branch, and Git ignores it there. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
-       )}
+-      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`}
++      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. A relative folder such as .worktrees goes inside each repository, with one folder per branch, and Git ignores it there. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`}
        serverScoped
        settingKeys={["worktreesDirectory"]}
+       resetAction={

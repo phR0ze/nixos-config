@@ -18,105 +18,9 @@ On the server, for a conversation rolled back to its start:
 - Rewinding that first message with its files restores the snapshot taken when it was sent instead
   of the thread's original one, or is refused without one.
 
-diff --git a/apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts b/apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts
-index fd5d9c34..297168f3 100644
---- a/apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts
-+++ b/apps/server/src/orchestration-v2/CheckpointRollbackService.test.ts
-@@ -860,11 +860,53 @@ const seedRollbackHistory = Effect.gen(function* () {
-       });
-     }).pipe(Effect.provide(serviceLayer));
- 
-+  /** Adds run 8, with the baseline it took over run 7's stale snapshot. */
-+  const restart = Effect.gen(function* () {
-+    yield* apply({
-+      type: "run.created",
-+      payload: {
-+        id: runId(8),
-+        threadId,
-+        ordinal: 8,
-+        providerInstanceId,
-+        modelSelection,
-+        providerThreadId,
-+        userMessageId: MessageId.make("rollback-history-message-8"),
-+        rootNodeId: nodeId(8),
-+        activeAttemptId: attemptId(8),
-+        status: "completed",
-+        requestedAt: now,
-+        startedAt: now,
-+        completedAt: now,
-+        checkpointId: null,
-+        contextHandoffId: null,
-+      },
-+    });
-+    yield* apply({
-+      type: "checkpoint.captured",
-+      payload: {
-+        id: checkpointId(7),
-+        threadId,
-+        scopeId,
-+        runId: null,
-+        nodeId: nodeId(8),
-+        parentCheckpointId: null,
-+        ordinalWithinScope: 7,
-+        appRunOrdinal: null,
-+        ref: CheckpointRef.make("refs/t3/rollback-history/7"),
-+        status: "ready",
-+        files: [],
-+        capturedAt: now,
-+      },
-+    });
-+  });
-+
-   return {
-     store,
-     now,
-     threadId,
-     runId,
-+    restart,
-     nodeId,
-     checkpointId,
-     rollback,
-@@ -1001,6 +1043,35 @@ it.layer(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMe
-         }),
-     );
- 
-+    const restartAfterRollback = Effect.gen(function* () {
-+      const history = yield* seedRollbackHistory;
-+      yield* history.rollback(0, false);
-+      // The first message since: run 8, between its baseline and its own snapshot.
-+      yield* history.restart;
-+      return history;
-+    });
-+
-+    it.effect("restores the files a restarted conversation began from", () =>
-+      Effect.gen(function* () {
-+        const history = yield* restartAfterRollback;
-+        yield* history.rollback(0);
-+        assert.deepEqual(history.restored, [history.checkpointId(7)]);
-+      }),
-+    );
-+
-+    it.effect("never restores the original files for a restarted conversation", () =>
-+      Effect.gen(function* () {
-+        const history = yield* restartAfterRollback;
-+        const sql = yield* SqlClient.SqlClient;
-+        yield* sql`UPDATE orchestration_v2_projection_checkpoints
-+          SET status = 'error', payload_json = json_set(payload_json, '$.status', 'error')
-+          WHERE checkpoint_id = ${history.checkpointId(7)}`;
-+        const error = yield* Effect.flip(history.rollback(0));
-+        assert.equal("reason" in error ? error.reason : null, "rollback-target-invalid");
-+        assert.deepEqual(history.restored, []);
-+      }),
-+    );
-+
-     it.effect("skips a pending rollback once the thread is deleted", () =>
-       Effect.gen(function* () {
-         const history = yield* seedRollbackHistory;
-diff --git a/apps/server/src/orchestration-v2/CheckpointRollbackService.ts b/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
-index 59667a28..6398b322 100644
 --- a/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
 +++ b/apps/server/src/orchestration-v2/CheckpointRollbackService.ts
-@@ -357,14 +357,42 @@ export const layer: Layer.Layer<
+@@ -408,14 +408,42 @@
          });
        }
        const repositories = readable;
@@ -164,16 +68,16 @@ index 59667a28..6398b322 100644
          );
          return target === null ? [] : [{ scope: repository, checkpoint: target }];
        });
-@@ -375,7 +403,7 @@ export const layer: Layer.Layer<
+@@ -426,7 +454,7 @@
            recorded.some(
              (candidate) =>
                candidate.scopeId === repository.id &&
 -              candidate.ordinalWithinScope > targetOrdinal &&
 +              candidate.ordinalWithinScope > restoreOrdinal &&
+               candidate.status !== "stale" &&
                (candidate.status === "ready" || candidate.runId !== null),
            ),
-       );
-@@ -386,7 +414,7 @@ export const layer: Layer.Layer<
+@@ -438,7 +466,7 @@
          });
        }
        const restoreTargets = [
@@ -182,63 +86,45 @@ index 59667a28..6398b322 100644
          ...repositoryTargets,
        ];
        if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
-diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index a51c669a..7e00329e 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -91,6 +91,7 @@ import { modelSwitchSince } from "./modelSwitch.ts";
- import {
-   contextBoundaryOrdinal,
+@@ -122,6 +122,7 @@
    isScheduledFreshRun,
+   providerThreadsRetiredByCompaction,
+   scheduledRunTaskId,
 +  startsOverRolledBackThread,
    turnItemsSinceContextBoundary,
  } from "./contextBoundary.ts";
  import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-@@ -7713,7 +7714,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9322,7 +9323,13 @@
      ) {
-       dispatchMode = { type: "start_immediately" };
+       dispatchMode = { type: "queue_after_active" };
      }
 -    const freshContext = command.freshContext === true;
 +    const freshContext =
 +      command.freshContext === true ||
-+      (command.notification === undefined &&
++      (command.scheduledTaskId === undefined &&
++        command.notification === undefined &&
 +        command.delegatedCompletion === undefined &&
 +        command.idleCompaction === undefined &&
 +        startsOverRolledBackThread(projection));
      // A result is asked of one whole turn, so a send that declares one never joins a running turn.
      // A run that continues one cut short still owes that run's result.
      const continuedRunId =
-diff --git a/apps/server/src/orchestration-v2/contextBoundary.test.ts b/apps/server/src/orchestration-v2/contextBoundary.test.ts
-new file mode 100644
-index 00000000..b68ad2e5
---- /dev/null
+--- a/apps/server/src/orchestration-v2/contextBoundary.test.ts
 +++ b/apps/server/src/orchestration-v2/contextBoundary.test.ts
-@@ -0,0 +1,63 @@
-+import type { OrchestrationV2Run } from "@t3tools/contracts";
-+import { assert, describe, it } from "@effect/vitest";
-+
-+import { contextBoundaryOrdinal, startsOverRolledBackThread } from "./contextBoundary.ts";
-+
-+const run = (ordinal: number, status: string, freshContext?: boolean) =>
-+  ({
-+    id: `run-${ordinal}`,
-+    ordinal,
-+    status,
-+    startedAt: "2026-08-07T15:00:00Z",
-+    ...(freshContext === undefined ? {} : { freshContext }),
-+  }) as unknown as OrchestrationV2Run;
-+
-+describe("contextBoundaryOrdinal", () => {
-+  it("is the latest fresh-context run", () => {
-+    const runs = [run(1, "completed"), run(2, "completed", true), run(3, "completed")];
-+    assert.equal(contextBoundaryOrdinal({ runs, turnItems: [] }), 2);
-+  });
-+
-+  it("ignores a fresh-context run that was rolled back", () => {
-+    const runs = [run(1, "rolled_back"), run(2, "rolled_back", true), run(3, "running")];
-+    assert.equal(contextBoundaryOrdinal({ runs, turnItems: [] }), 0);
-+  });
-+});
+@@ -20,6 +20,7 @@
+   contextBoundaryOrdinal,
+   providerThreadsRetiredByCompaction,
+   scheduledRunTaskId,
++  startsOverRolledBackThread,
+   turnItemsSinceContextBoundary,
+ } from "./contextBoundary.ts";
+
+@@ -195,3 +196,41 @@
+     assert.strictEqual(retired.size, 0);
+   });
+ });
 +
 +describe("startsOverRolledBackThread", () => {
 +  type Projection = Parameters<typeof startsOverRolledBackThread>[0];
@@ -277,35 +163,12 @@ index 00000000..b68ad2e5
 +    assert.isTrue(startsOverRolledBackThread(projection(cleared, { transfer: "consumed" })));
 +  });
 +});
-diff --git a/apps/server/src/orchestration-v2/contextBoundary.ts b/apps/server/src/orchestration-v2/contextBoundary.ts
-index 9ae34e48..9d83b5b9 100644
 --- a/apps/server/src/orchestration-v2/contextBoundary.ts
 +++ b/apps/server/src/orchestration-v2/contextBoundary.ts
-@@ -22,7 +22,11 @@ export function isScheduledFreshRun(
-   return prompt?.type === "user_message" && prompt.scheduledTaskId !== undefined;
- }
- 
--/** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
-+/**
-+ * Ordinal of the latest started fresh-context run. Runs before it never reach a provider again.
-+ * A rolled back run is no boundary: the session a rewind starts would predate it, and the next
-+ * message would resume the session the rewind discarded.
-+ */
- export function contextBoundaryOrdinal(
-   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
- ): number {
-@@ -31,6 +35,7 @@ export function contextBoundaryOrdinal(
-     if (
-       run.freshContext === true &&
-       run.status !== "queued" &&
-+      run.status !== "rolled_back" &&
-       !cancelledBeforeStart(run) &&
-       run.ordinal > boundary &&
-       !isScheduledFreshRun(run, projection.turnItems)
-@@ -41,6 +46,29 @@ export function contextBoundaryOrdinal(
+@@ -68,6 +68,29 @@
    return boundary;
  }
- 
+
 +/**
 + * Whether the next message is the first since the whole conversation was rolled back. Claude gets
 + * it in a fresh session, as with `/clear`: the rolled back session's late updates can make that
@@ -332,11 +195,9 @@ index 9ae34e48..9d83b5b9 100644
  /** Rows of runs from the latest context boundary on; all rows when nothing was cleared. */
  export function turnItemsSinceContextBoundary(
    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
-diff --git a/apps/web/src/components/CommandPaletteThreadActions.tsx b/apps/web/src/components/CommandPaletteThreadActions.tsx
-index 80e02130..82784c79 100644
 --- a/apps/web/src/components/CommandPaletteThreadActions.tsx
 +++ b/apps/web/src/components/CommandPaletteThreadActions.tsx
-@@ -4,6 +4,7 @@ import {
+@@ -6,6 +6,7 @@
    CircleCheckIcon,
    ClockIcon,
    CopyIcon,
@@ -344,7 +205,7 @@ index 80e02130..82784c79 100644
    FolderIcon,
    FolderPlusIcon,
    GitBranchIcon,
-@@ -33,6 +34,7 @@ const ICONS: Record<string, LucideIcon> = {
+@@ -42,6 +43,7 @@
    "circle-check": CircleCheckIcon,
    clock: ClockIcon,
    copy: CopyIcon,
@@ -352,27 +213,17 @@ index 80e02130..82784c79 100644
    folder: FolderIcon,
    "folder-plus": FolderPlusIcon,
    "git-branch": GitBranchIcon,
-@@ -56,6 +58,7 @@ const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
-   pin: "thread.pin",
-   unpin: "thread.pin",
-   "regenerate-title": "thread.regenerateTitle",
-+  clear: "thread.clear",
- };
- 
- /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
-diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index e7be34d7..ee983b93 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -128,6 +128,7 @@ import {
+@@ -141,6 +141,7 @@
    useThreadSelectionStore,
  } from "../threadSelectionStore";
  import {
 +  canClearThread,
    canTurnThreadIntoProject,
-   useAcknowledgeThreadWoke,
+   useMarkThreadVisited,
    useThreadActions,
-@@ -964,6 +965,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1054,6 +1055,7 @@
      reorderActiveThread,
      markThreadUnread,
      archiveThread,
@@ -380,15 +231,15 @@ index e7be34d7..ee983b93 100644
      deleteThread,
    } = useThreadActions();
    const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-@@ -2748,6 +2750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-               isSnoozed,
-               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-               isRegeneratingTitle,
-+              canClear: canClearThread(threadRef),
-               isRunning: !threadRuntimeCanArchive(thread.runtime),
-               hasCompletedRun: thread.latestRun?.completedAt != null,
-               canShareWithGuest: appAtomRegistry.get(
-@@ -2924,6 +2927,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3449,6 +3451,7 @@
+                 isSnoozed,
+                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+                 isRegeneratingTitle,
++                canClear: canClearThread(threadRef),
+                 isRunning: !threadRuntimeCanArchive(thread.runtime),
+                 hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+                 canShareWithGuest: appAtomRegistry.get(
+@@ -3603,6 +3606,20 @@
            case "copy-thread-id":
              copyThreadIdToClipboard(thread.id, { threadId: thread.id });
              return;
@@ -409,24 +260,24 @@ index e7be34d7..ee983b93 100644
            case "archive": {
              if (confirmThreadArchive) {
                const confirmed = await settlePromise(() =>
-diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
-index fb28a051..2af33f2e 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
 +++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
-@@ -194,7 +194,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
-   const messages = useMessages();
+@@ -214,7 +214,7 @@
    const navigate = useNavigate();
+   const view = useOwnerWindow();
    const router = useRouter();
--  const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
-+  const { settleThread, pinThread, confirmAndUnpinThread, clearThread } = useThreadActions();
+-  const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
++  const { settleThread, pinThread, confirmAndUnpinThread, clearThread, markThreadUnread } = useThreadActions();
+   const returnToMainWindow = useReturnToMainWindow();
    const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
    const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-   const switchGitRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
-@@ -737,6 +737,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -826,6 +826,17 @@
          ),
        );
      },
 +    "thread.clear": ({ event }) => {
++      if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
++        return false;
 +      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
 +      if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
 +      // Clearing asks nothing first, so a held key must not run it again.
@@ -435,26 +286,22 @@ index fb28a051..2af33f2e 100644
 +        toastThreadActionFailure(m(msg("Failed to clear thread"))),
 +      );
 +    },
-     "thread.regenerateTitle": () => {
-       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
-diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index 5c178edf..79cf5646 100644
+     // In the main window it opens the thread's own window; in that window it is the way back.
+     "thread.popout": ({ event }) => {
+       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-@@ -520,6 +520,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+@@ -636,6 +636,7 @@
    "thread.settle": msg("Thread: Settle"),
    "thread.pin": msg("Thread: Pin"),
    "thread.rename": msg("Thread: Rename"),
 +  "thread.clear": msg("Thread: Clear"),
+   "thread.popout": msg("Thread: Pop Out into Window"),
    "thread.regenerateTitle": msg("Thread: Regenerate Title"),
    "thread.undo": msg("Thread: Undo"),
- };
-diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
-index d73a50f7..e8297ab1 100644
 --- a/apps/web/src/components/threadActionMenu.logic.test.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.test.ts
-@@ -12,6 +12,7 @@ const baseState: ThreadActionMenuState = {
+@@ -17,6 +17,7 @@
    isSnoozed: false,
    canSnoozeNow: true,
    isRegeneratingTitle: false,
@@ -462,7 +309,7 @@ index d73a50f7..e8297ab1 100644
    isRunning: false,
    hasCompletedRun: true,
    supports: {
-@@ -45,6 +46,7 @@ describe("buildThreadActionMenuItems", () => {
+@@ -50,6 +51,7 @@
              "rename",
              "regenerate-title",
              "auto-settle",
@@ -470,7 +317,7 @@ index d73a50f7..e8297ab1 100644
              "archive",
              "delete",
            ]
-@@ -55,6 +57,7 @@ describe("buildThreadActionMenuItems", () => {
+@@ -60,6 +62,7 @@
              "rename",
              "regenerate-title",
              "auto-settle",
@@ -478,31 +325,39 @@ index d73a50f7..e8297ab1 100644
              "archive",
              "delete",
            ];
-@@ -76,6 +79,11 @@ describe("buildThreadActionMenuItems", () => {
+@@ -82,6 +85,13 @@
      expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
    });
- 
++});
++
 +  it.each([true, false])("offers clear only when the thread can be cleared: %s", (canClear) => {
 +    const items = buildThreadActionMenuItems({ ...baseState, canClear });
 +    expect(items.find((item) => item.id === "clear")?.disabled).toBe(!canClear);
 +  });
 +
-   it.each([
-     ["while the thread is running", { isRunning: true }],
-     ["before any run has completed", { hasCompletedRun: false }],
-diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
-index 211e812c..80a265b8 100644
+ });
+
+ describe("buildSidebarThreadMenuItems", () => {
+@@ -110,6 +120,7 @@
+       "group",
+       "move-workspace",
+       "continue-elsewhere",
++      "clear",
+       "archive",
+       "delete",
+     ]);
 --- a/apps/web/src/components/threadActionMenu.logic.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.ts
-@@ -29,6 +29,7 @@ export type ThreadActionMenuId =
+@@ -36,6 +36,7 @@
    | "copy-branch"
    | "copy-thread"
    | "copy-thread-id"
 +  | "clear"
    | "archive"
    | "delete";
- 
-@@ -111,6 +112,8 @@ export interface ThreadActionMenuState {
+
+@@ -123,6 +124,8 @@
    readonly isSnoozed: boolean;
    readonly canSnoozeNow: boolean;
    readonly isRegeneratingTitle: boolean;
@@ -511,18 +366,33 @@ index 211e812c..80a265b8 100644
    /** Archive rejects attached providers, so disable it while running. */
    readonly isRunning: boolean;
    /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
-@@ -310,12 +313,18 @@ export function buildThreadActionMenuItems(
-       ],
+@@ -256,6 +259,7 @@
+ /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
+ export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+   popout: "thread.popout",
++  clear: "thread.clear",
+   settle: "thread.settle",
+   unsettle: "thread.settle",
+   pin: "thread.pin",
+@@ -517,6 +521,7 @@
+       },
+     ],
+     [
++      { id: "clear", label: resolve(msg("Clear thread")), disabled: !state.canClear },
+       {
+         id: "archive",
+         label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
+@@ -696,11 +701,17 @@
      },
      { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-+    {
+     {
 +      id: "clear",
 +      label: resolve(msg("Clear thread")),
 +      icon: "eraser",
 +      disabled: !state.canClear,
 +      separatorBefore: true,
 +    },
-     {
++    {
        id: "archive",
        label: resolve(msg("Archive thread")),
        icon: "archive",
@@ -531,14 +401,13 @@ index 211e812c..80a265b8 100644
      },
      {
        id: "delete",
-diff --git a/apps/web/src/contextMenuFallback.ts b/apps/web/src/contextMenuFallback.ts
-index 7754e191..95d65151 100644
 --- a/apps/web/src/contextMenuFallback.ts
 +++ b/apps/web/src/contextMenuFallback.ts
-@@ -95,6 +95,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
+@@ -102,6 +102,15 @@
+         d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
        },
      },
-   ],
++  ],
 +  eraser: [
 +    {
 +      tag: "path",
@@ -547,15 +416,12 @@ index 7754e191..95d65151 100644
 +      },
 +    },
 +    { tag: "path", attrs: { d: "m5.082 11.09 8.828 8.828" } },
-+  ],
+   ],
    "pin-off": [
      { tag: "path", attrs: { d: "M12 17v5" } },
-     { tag: "path", attrs: { d: "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" } },
-diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
-index f058c47a..2357902e 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.test.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
-@@ -120,6 +120,7 @@ vi.mock("./useSettings", () => ({
+@@ -143,6 +143,7 @@
      }),
  }));
  vi.mock("./useThreadActions", () => ({
@@ -563,7 +429,7 @@ index f058c47a..2357902e 100644
    canTurnThreadIntoProject: () => false,
    useThreadActions: () =>
      Object.fromEntries(
-@@ -132,6 +133,7 @@ vi.mock("./useThreadActions", () => ({
+@@ -155,6 +156,7 @@
          "pinThread",
          "confirmAndUnpinThread",
          "archiveThread",
@@ -571,29 +437,27 @@ index f058c47a..2357902e 100644
          "deleteThread",
        ].map((action) => [
          action,
-@@ -167,7 +169,7 @@ beforeEach(() => {
+@@ -192,7 +194,7 @@
  });
- 
+
  describe("thread menu permissions", () => {
--  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-+  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "clear", "archive"] as const)(
-     "%s rechecks after the native menu closes",
-     async (action) => {
-       state.granted.add("secondary");
-diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
-index 9c3bda04..120ff26a 100644
+-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
++  it.each(["delete", "clear"] as const)("%s rechecks after the native menu closes", async (action) => {
+     state.granted.add("secondary");
+     const choice = deferred<ThreadActionMenuId | null>();
+     state.show.mockReturnValue(choice.promise);
 --- a/apps/web/src/hooks/useThreadActionMenu.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.ts
-@@ -52,7 +52,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+@@ -64,7 +64,7 @@
  import { useCopyToClipboard } from "./useCopyToClipboard";
  import { useNewThreadHandler } from "./useHandleNewThread";
  import { useClientSettings } from "./useSettings";
 -import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 +import { canClearThread, canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
- 
- function failureToast(title: string, error: unknown) {
+
+ function failureToast(title: string, error: unknown, m: M) {
    toastManager.add(
-@@ -91,6 +91,7 @@ export function useThreadActionMenu(input: {
+@@ -101,6 +101,7 @@
      confirmAndUnpinThread,
      setThreadAutoSettle,
      archiveThread,
@@ -601,15 +465,15 @@ index 9c3bda04..120ff26a 100644
      deleteThread,
      markThreadUnread,
      turnThreadIntoProject,
-@@ -146,6 +147,7 @@ export function useThreadActionMenu(input: {
-       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-       isRegeneratingTitle,
-+      canClear: canClearThread(threadRef),
-       isRunning: !threadRuntimeCanArchive(thread.runtime),
-       hasCompletedRun: thread.latestRun?.completedAt != null,
-       supports,
-@@ -317,6 +319,9 @@ export function useThreadActionMenu(input: {
+@@ -165,6 +166,7 @@
+         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+         isRegeneratingTitle,
++        canClear: canClearThread(threadRef),
+         isRunning: !threadRuntimeCanArchive(thread.runtime),
+         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+         supports,
+@@ -393,6 +395,9 @@
          case "copy-thread-id":
            copyThreadIdToClipboard(thread.id, { threadId: thread.id });
            return;
@@ -619,63 +483,61 @@ index 9c3bda04..120ff26a 100644
          case "archive": {
            if (confirmThreadArchive) {
              const confirmed = await settlePromise(() =>
-diff --git a/apps/web/src/hooks/useThreadActions.ts b/apps/web/src/hooks/useThreadActions.ts
-index d6868fbc..8d2d1902 100644
 --- a/apps/web/src/hooks/useThreadActions.ts
 +++ b/apps/web/src/hooks/useThreadActions.ts
-@@ -18,6 +18,7 @@ import {
-   sessionGrantsScope,
- } from "@t3tools/contracts";
+@@ -22,6 +22,7 @@
+ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
  import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 +import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
  import * as Cause from "effect/Cause";
  import * as Schema from "effect/Schema";
- import { AsyncResult } from "effect/reactivity";
-@@ -38,6 +39,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
- import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
+ import * as AsyncResult from "effect/reactivity/AsyncResult";
+@@ -48,6 +49,7 @@
+ } from "../lib/archivedThreadsState";
  import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
  import { announce } from "../lib/announce";
 +import { canClearThreadShell, clearThreadConversation } from "../lib/clearThread";
- import { m } from "../i18n/messages";
+ import { readNewThreadProjectRef } from "../lib/newThreadProject";
  import { readLocalApi } from "../localApi";
  import {
-@@ -287,6 +289,12 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
+@@ -349,6 +351,12 @@
    return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
  }
- 
+
 +/** Whether the thread has a finished conversation that can be reset now. */
 +export function canClearThread(threadRef: ScopedThreadRef): boolean {
 +  const thread = readThreadShell(threadRef);
 +  return thread !== null && canClearThreadShell(thread);
 +}
 +
- function threadOperationFailure(target: ScopedThreadRef) {
+ function threadOperationFailure(target: ScopedThreadRef, m: M) {
    return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
      ? null
-@@ -310,6 +318,12 @@ export function useThreadActions() {
-   const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
+@@ -371,6 +379,12 @@
      reportFailure: false,
    });
+   const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
++    reportFailure: false,
++  });
 +  const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
 +    reportFailure: false,
 +  });
 +  const watchThreadPullRequest = useAtomCommand(threadEnvironment.watchPullRequest, {
-+    reportFailure: false,
-+  });
+     reportFailure: false,
+   });
    const settleThreadMutation = useOrchestrationCommand(
-     threadEnvironment.settle,
-     { reportFailure: false },
-@@ -1028,6 +1042,63 @@ export function useThreadActions() {
+@@ -1261,6 +1275,63 @@
      );
    };
- 
+
 +  /**
 +   * Resets the thread's conversation. It keeps its name, project, branch, files and linked pull
 +   * requests and issues, but stops watching them: a wake would reach an agent without the context.
 +   * Runs without asking first.
 +   */
 +  const clearThread = async (target: ScopedThreadRef) => {
-+    const permissionFailure = threadOperationFailure(target);
++    const permissionFailure = threadOperationFailure(target, m);
 +    if (permissionFailure) return permissionFailure;
 +    const { environmentId, threadId } = target;
 +    const result = await settlePromise(async () => {
@@ -727,9 +589,9 @@ index d6868fbc..8d2d1902 100644
 +  };
 +
    const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
-     const permissionFailure = threadOperationFailure(target);
+     const permissionFailure = threadOperationFailure(target, m);
      if (permissionFailure) return permissionFailure;
-@@ -1061,6 +1132,7 @@ export function useThreadActions() {
+@@ -1295,6 +1366,7 @@
    return {
      archiveThread,
      unarchiveThread,
@@ -737,9 +599,6 @@ index d6868fbc..8d2d1902 100644
      deleteThread,
      confirmAndDeleteThread,
      settleThread,
-diff --git a/apps/web/src/lib/clearThread.test.ts b/apps/web/src/lib/clearThread.test.ts
-new file mode 100644
-index 00000000..a3477c85
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.test.ts
 @@ -0,0 +1,77 @@
@@ -820,9 +679,6 @@ index 00000000..a3477c85
 +    ).toBe(false);
 +  });
 +});
-diff --git a/apps/web/src/lib/clearThread.ts b/apps/web/src/lib/clearThread.ts
-new file mode 100644
-index 00000000..a634e247
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.ts
 @@ -0,0 +1,104 @@
@@ -930,27 +786,23 @@ index 00000000..a634e247
 +    unmount();
 +  }
 +}
-diff --git a/docs/user/keybindings.md b/docs/user/keybindings.md
-index 6682f598..0919290f 100644
 --- a/docs/user/keybindings.md
 +++ b/docs/user/keybindings.md
-@@ -82,6 +82,7 @@ The last matching rule in `keybindings.json` wins, even across different command
- 
- - `thread.stop`: Interrupts the running turn (unbound by default).
+@@ -85,6 +85,7 @@
+ - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+ - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
  - `thread.rename`: Renames the open thread in a dialog, wherever focus is (unbound by default). Bind it with `!terminalFocus` to leave the key to terminal programs.
 +- `thread.clear`: Clears the open thread's conversation in place, as "Clear thread" in its menu does, without asking first (unbound by default). Does nothing while a key is held down.
  - `thread.jumpWorking.1`–`thread.jumpWorking.9`: Open the first nine threads of the sidebar's Working section, collapsed or not (unbound by default).
  - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
- - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
-diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
-index 779c54c6..5adb3945 100644
+ - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 --- a/packages/contracts/src/keybindings.ts
 +++ b/packages/contracts/src/keybindings.ts
-@@ -59,6 +59,7 @@ const THREAD_KEYBINDING_COMMANDS = [
+@@ -64,6 +64,7 @@
    "thread.settle",
    "thread.pin",
    "thread.rename",
 +  "thread.clear",
+   "thread.popout",
    "thread.regenerateTitle",
    "thread.undo",
-   ...THREAD_JUMP_KEYBINDING_COMMANDS,
