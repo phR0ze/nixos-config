@@ -39,13 +39,14 @@ absolute path.
      }
 --- /dev/null
 +++ b/apps/web/src/components/chat/useComposerFilesystemMentions.ts
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,128 @@
 +import {
 +  filterFilesystemBrowseEntries,
 +  getFilesystemBrowsePath,
 +} from "@t3tools/client-runtime/state/filesystem";
 +import { appendBrowsePathSegment } from "@t3tools/client-runtime/state/projects";
-+import type { EnvironmentId, FilesystemBrowseEntry } from "@t3tools/contracts";
++import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
++import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
 +
 +import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
 +import { projectEnvironment } from "~/state/projects";

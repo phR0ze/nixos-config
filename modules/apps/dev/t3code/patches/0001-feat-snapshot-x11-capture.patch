@@ -116,7 +116,7 @@ the helper named by T3CODE_X11_CAPTURE_HELPER_PATH finding, capturing and watchi
 +import * as NodeOS from "node:os";
 +import * as NodePath from "node:path";
 +
-+import type { SnapShotModifier } from "@t3tools/contracts";
++import type { SnapShotModifier } from "@t3tools/contracts/settings";
 +import * as Electron from "electron";
 +import * as Schema from "effect/Schema";
 +

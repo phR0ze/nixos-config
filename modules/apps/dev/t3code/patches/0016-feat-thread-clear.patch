@@ -602,7 +602,7 @@ On the server, for a conversation rolled back to its start:
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.test.ts
 @@ -0,0 +1,77 @@
-+import { RunId } from "@t3tools/contracts";
++import { RunId } from "@t3tools/contracts/baseSchemas";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { canClearThreadShell } from "./clearThread";
@@ -681,19 +681,19 @@ On the server, for a conversation rolled back to its start:
 +});
 --- /dev/null
 +++ b/apps/web/src/lib/clearThread.ts
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,105 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-+import { CommandId, type ScopedThreadRef } from "@t3tools/contracts";
++import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
++import { CommandId } from "@t3tools/contracts/baseSchemas";
++import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 +import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-+import { msg } from "gt-react";
++import { getMessages, msg } from "gt-react";
 +import * as Option from "effect/Option";
 +
 +import { waitForRevertedMessage } from "../components/ChatView.logic";
 +import { useComposerDraftStore } from "../composerDraftStore";
-+import { m } from "../i18n/messages";
 +import { appAtomRegistry } from "../rpc/atomRegistry";
-+import { findRevertCheckpoint } from "../session-logic";
 +import { environmentThreadDetails } from "../state/threads";
 +import { randomUUID } from "./utils";
 +
@@ -725,7 +725,8 @@ On the server, for a conversation rolled back to its start:
 +}
 +
 +/** Waits for the thread's live detail; only an open thread already has it. */
-+function waitForThreadDetail(target: ScopedThreadRef, timeoutMs = 30_000) {
++async function waitForThreadDetail(target: ScopedThreadRef, timeoutMs = 30_000) {
++  const m = await getMessages();
 +  const atom = environmentThreadDetails.stateAtom(target);
 +  return new Promise<NonNullable<Parameters<typeof findRevertCheckpoint>[0]>>((resolve, reject) => {
 +    let settled = false;

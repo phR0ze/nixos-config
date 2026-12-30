@@ -364,7 +364,7 @@ No default key: bind it in Settings -> Keybindings or keybindings.json.
 --- /dev/null
 +++ b/apps/web/src/lib/rightPanelSwitch.ts
 @@ -0,0 +1,58 @@
-+import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 +import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 +import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 +import { isPreviewFocused } from "./previewFocus";
