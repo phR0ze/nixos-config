@@ -52,6 +52,10 @@
 #     untruncated path on the Path row) instead of the row's label. Upstream added the tooltip in
 #     #31468, then #31269 swapped it back to `title ?? tooltip`, which never reaches it; still
 #     unfixed upstream as of v4.0.0-rc.1 (issue #30925)
+#   - 006-external-capture-date: single-asset date edits also update embedded capture tags in
+#     writable external JPEG, MP4 and MOV originals. Web details compares the original with
+#     Immich and lets the owner repair an older mismatch one file at a time. Rolling back the
+#     package stops future writes but leaves changes to originals in place.
 #---------------------------------------------------------------------------------------------------
 { immich, lib, cudaCapabilities ? [ ], immichMl ? immich }:
 let

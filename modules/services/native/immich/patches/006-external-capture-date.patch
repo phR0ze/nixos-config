@@ -1,0 +1,1552 @@
+diff --git a/i18n/en.json b/i18n/en.json
+index 06c1460..d4109dd 100644
+--- a/i18n/en.json
++++ b/i18n/en.json
+@@ -731,6 +731,19 @@
+   "cannot_merge_people": "Cannot merge people",
+   "cannot_undo_this_action": "You cannot undo this action!",
+   "cannot_update_the_description": "Cannot update the description",
++  "capture_date_ambiguous": "A reliable capture date could not be determined.",
++  "capture_date_check_failed": "Could not check the original file’s capture date.",
++  "capture_date_differs": "File date differs",
++  "capture_date_immich": "Immich",
++  "capture_date_local": "{date} (local time, unknown offset)",
++  "capture_date_missing": "No capture date in file",
++  "capture_date_original": "Original file",
++  "capture_date_stale": "The dates changed. Check the current values before writing.",
++  "capture_date_unavailable": "The original file’s capture date is unavailable.",
++  "capture_date_unsupported": "Capture date writeback is unavailable for this file format.",
++  "capture_date_write": "Write Immich date to file",
++  "capture_date_write_failed": "Could not verify that the date was written. Check the original file and try again.",
++  "capture_date_writing": "Writing Immich date to file…",
+   "cast": "Cast",
+   "cast_description": "Configure available cast destinations",
+   "change": "Change",
+diff --git a/server/src/controllers/asset.controller.spec.ts b/server/src/controllers/asset.controller.spec.ts
+index 50c356f..28f63ba 100644
+--- a/server/src/controllers/asset.controller.spec.ts
++++ b/server/src/controllers/asset.controller.spec.ts
+@@ -19,6 +19,26 @@ describe(AssetController.name, () => {
+     service.resetAllMocks();
+   });
+
++  describe('/assets/:id/capture-date', () => {
++    it('accepts only the comparison revision', async () => {
++      const id = factory.uuid();
++      const revision = 'a'.repeat(64);
++      const path = `/assets/${id}/capture-date`;
++      await request(ctx.getHttpServer()).get(path).expect(200);
++      expect(service.captureDate).toHaveBeenCalledWith(undefined, id);
++      for (const invalid of [
++        {},
++        { revision: 'invalid' },
++        { revision, path: 'example.jpg' },
++        { revision, dateTimeOriginal: '2025-02-02' },
++      ]) {
++        await request(ctx.getHttpServer()).post(path).send(invalid).expect(400);
++      }
++      await request(ctx.getHttpServer()).post(path).send({ revision }).expect(200);
++      expect(service.captureDate).toHaveBeenCalledWith(undefined, id, revision);
++    });
++  });
++
+   describe('PUT /assets', () => {
+     it('should require a valid uuid', async () => {
+       const { status, body } = await request(ctx.getHttpServer())
+diff --git a/server/src/controllers/asset.controller.ts b/server/src/controllers/asset.controller.ts
+index 20d922d..9603a1f 100644
+--- a/server/src/controllers/asset.controller.ts
++++ b/server/src/controllers/asset.controller.ts
+@@ -1,4 +1,17 @@
+-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query } from '@nestjs/common';
++import {
++  Body,
++  Controller,
++  Delete,
++  Get,
++  Header,
++  HttpCode,
++  HttpStatus,
++  Param,
++  Patch,
++  Post,
++  Put,
++  Query,
++} from '@nestjs/common';
+ import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
+ import { Endpoint, HistoryBuilder } from 'src/decorators.js';
+ import { AssetResponseDto } from 'src/dtos/asset-response.dto.js';
+@@ -15,6 +28,7 @@ import {
+   AssetMetadataUpsertDto,
+   AssetStatsDto,
+   AssetStatsResponseDto,
++  CaptureDateSyncDto,
+   UpdateAssetDto,
+ } from 'src/dtos/asset.dto.js';
+ import type { AuthDto } from 'src/dtos/auth.dto.js';
+@@ -162,6 +176,22 @@ export class AssetController {
+     return this.service.update(auth, id, dto);
+   }
+
++  @Get(':id/capture-date')
++  @ApiExcludeEndpoint()
++  @Authenticated({ permission: Permission.AssetUpdate })
++  @Header('Cache-Control', 'private, no-store')
++  getCaptureDate(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto) {
++    return this.service.captureDate(auth, id);
++  }
++
++  @Post(':id/capture-date')
++  @ApiExcludeEndpoint()
++  @Authenticated({ permission: Permission.AssetUpdate })
++  @HttpCode(HttpStatus.OK)
++  syncCaptureDate(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto, @Body() dto: CaptureDateSyncDto) {
++    return this.service.captureDate(auth, id, dto.revision);
++  }
++
+   @Get(':id/metadata')
+   @Authenticated({ permission: Permission.AssetRead })
+   @Endpoint({
+diff --git a/server/src/dtos/asset.dto.ts b/server/src/dtos/asset.dto.ts
+index d7c445a..c5c377f 100644
+--- a/server/src/dtos/asset.dto.ts
++++ b/server/src/dtos/asset.dto.ts
+@@ -13,6 +13,10 @@ import {
+   stringToBool,
+ } from 'src/validation.js';
+
++export class CaptureDateSyncDto extends createZodDto(
++  z.strictObject({ revision: z.string().regex(/^[a-f0-9]{64}$/) }).meta({ id: 'CaptureDateSyncDto' }),
++) {}
++
+ const UpdateAssetBaseSchema = z
+   .object({
+     isFavorite: z.boolean().optional().describe('Mark as favorite'),
+diff --git a/server/src/repositories/lock.repository.ts b/server/src/repositories/lock.repository.ts
+index 1c8baf9..623f23b 100644
+--- a/server/src/repositories/lock.repository.ts
++++ b/server/src/repositories/lock.repository.ts
+@@ -38,6 +38,19 @@ export class LockRepository implements OnApplicationShutdown {
+     this.subscriber.disconnect();
+   }
+
++  async recordCaptureFailure(id: string, target?: string) {
++    const key = `immich:capture-failure:${id}`;
++    if (target) {
++      await this.redis.set(key, target, 'EX', 7 * 24 * 3600);
++    } else {
++      await this.redis.del(key);
++    }
++  }
++
++  captureFailure(id: string) {
++    return this.redis.get(`immich:capture-failure:${id}`);
++  }
++
+   async lock(name: string): Promise<AsyncDisposable> {
+     const key = `immich:lock:${name}`;
+     const token = crypto.randomUUID();
+diff --git a/server/src/repositories/metadata.repository.ts b/server/src/repositories/metadata.repository.ts
+index 1a00976..1ba4e02 100644
+--- a/server/src/repositories/metadata.repository.ts
++++ b/server/src/repositories/metadata.repository.ts
+@@ -215,7 +215,7 @@ export class MetadataRepository {
+     return this.exiftool.extractBinaryTagToBuffer(tagName, path);
+   }
+
+-  async writeTags(path: string, tags: Partial<Tags>): Promise<void> {
++  async writeTags(path: string, tags: Partial<Tags>, strict = false): Promise<void> {
+     // If exiftool assigns a field with ^= instead of =, empty values will be written too.
+     // Since exiftool-vendored doesn't support an option for this, we append the ^ to the name of the tag instead.
+     // https://exiftool.org/exiftool_pod.html#:~:text=is%20used%20to%20write%20an%20empty%20string
+@@ -223,6 +223,9 @@ export class MetadataRepository {
+     try {
+       await this.exiftool.write(path, tagsToWrite);
+     } catch (error) {
++      if (strict) {
++        throw new Error('Unable to update the XMP sidecar', { cause: error });
++      }
+       this.logger.warn(`Error writing exif data (${path}): ${error}`);
+     }
+   }
+diff --git a/server/src/services/asset.service.spec.ts b/server/src/services/asset.service.spec.ts
+index 1a3c708..5f050e1 100755
+--- a/server/src/services/asset.service.spec.ts
++++ b/server/src/services/asset.service.spec.ts
+@@ -539,7 +539,12 @@ describe(AssetService.name, () => {
+         latitude: 30,
+         longitude: 50,
+       });
+-      expect(mocks.job.queueAll).toHaveBeenCalledWith([{ name: JobName.SidecarWrite, data: { id: 'asset-1' } }]);
++      expect(mocks.job.queueAll).toHaveBeenCalledWith([
++        {
++          name: JobName.SidecarWrite,
++          data: { id: 'asset-1', captureDate: { ownerId: authStub.admin.user.id, target: dateTimeOriginal } },
++        },
++      ]);
+     });
+
+     it('should update Assets table if duplicateId is provided as null', async () => {
+diff --git a/server/src/services/asset.service.ts b/server/src/services/asset.service.ts
+index ce1834a..017b5d5 100644
+--- a/server/src/services/asset.service.ts
++++ b/server/src/services/asset.service.ts
+@@ -50,6 +50,7 @@ import {
+   onBeforeLink,
+   onBeforeUnlink,
+ } from 'src/utils/asset.util.js';
++import { checkCaptureDate, dateIntent } from 'src/utils/capture-date.js';
+ import { updateLockedColumns } from 'src/utils/database.js';
+ import { extractTimeZone } from 'src/utils/date.js';
+ import { batched, findOrFail } from 'src/utils/misc.js';
+@@ -85,6 +86,28 @@ export class AssetService extends BaseService {
+     return mapAsset(asset, { withStack: true, auth });
+   }
+
++  async captureDate(auth: AuthDto, id: string, revision?: string) {
++    await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
++    await using _lock = await this.lockRepository.lock(`metadata:${id}`);
++    const failure = await this.lockRepository.captureFailure(id);
++    const { wrote, ...result } = await checkCaptureDate(
++      this.assetRepository,
++      this.metadataRepository,
++      id,
++      auth.user.id,
++      {
++        revision,
++        failure,
++      },
++    );
++    if (wrote) {
++      await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'sidecar-write' } });
++      await this.lockRepository.recordCaptureFailure(id);
++      this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.asset({ id })] });
++    }
++    return result;
++  }
++
+   async update(auth: AuthDto, id: string, dto: UpdateAssetDto): Promise<AssetResponseDto> {
+     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
+
+@@ -102,7 +125,16 @@ export class AssetService extends BaseService {
+       }
+     }
+
+-    const wroteMetadata = await this.updateExif({ id, description, dateTimeOriginal, latitude, longitude, rating });
++    await using _lock = dateTimeOriginal ? await this.lockRepository.lock(`metadata:${id}`) : undefined;
++    const wroteMetadata = await this.updateExif({
++      ownerId: auth.user.id,
++      id,
++      description,
++      dateTimeOriginal,
++      latitude,
++      longitude,
++      rating,
++    });
+
+     const asset = await this.assetRepository.update({ id, ...rest });
+
+@@ -155,6 +187,10 @@ export class AssetService extends BaseService {
+     } = dto;
+     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids });
+
++    await using _lock =
++      ids.length === 1 && (dateTimeOriginal || dateTimeRelative || timeZone)
++        ? await this.lockRepository.lock(`metadata:${ids[0]}`)
++        : undefined;
+     const assetDto = omitBy({ isFavorite, visibility, duplicateId }, isUndefined);
+     const exifDto = omitBy(
+       {
+@@ -205,7 +241,9 @@ export class AssetService extends BaseService {
+     }
+
+     if (shouldWriteSidecar) {
+-      await this.jobRepository.queueAll(ids.map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
++      const intent =
++        ids.length === 1 && dateTimeRelative === undefined ? dateIntent(auth.user.id, dateTimeOriginal, timeZone) : {};
++      await this.jobRepository.queueAll(ids.map((id) => ({ name: JobName.SidecarWrite, data: { id, ...intent } })));
+     } else {
+       const assets = await this.assetRepository.getByIds(ids);
+       for (const asset of assets) {
+@@ -541,6 +579,7 @@ export class AssetService extends BaseService {
+   }
+
+   private async updateExif(dto: {
++    ownerId: string;
+     id: string;
+     description?: string;
+     dateTimeOriginal?: string;
+@@ -572,7 +611,10 @@ export class AssetService extends BaseService {
+       }),
+       lockedPropertiesBehavior: 'append',
+     });
+-    await this.jobRepository.queue({ name: JobName.SidecarWrite, data: { id } });
++    await this.jobRepository.queue({
++      name: JobName.SidecarWrite,
++      data: { id, ...dateIntent(dto.ownerId, dateTimeOriginal) },
++    });
+     return true;
+   }
+
+diff --git a/server/src/services/capture-date.spec.ts b/server/src/services/capture-date.spec.ts
+new file mode 100644
+index 0000000..703d7a3
+--- /dev/null
++++ b/server/src/services/capture-date.spec.ts
+@@ -0,0 +1,176 @@
++import { BadRequestException } from '@nestjs/common';
++import { ExifDateTime } from 'exiftool-vendored';
++import { AssetFileType, JobName, JobStatus } from 'src/enum.js';
++import { AssetService } from 'src/services/asset.service.js';
++import { MetadataService } from 'src/services/metadata.service.js';
++import { readEmbeddedDate, writeEmbeddedDate } from 'src/utils/embedded-date.js';
++import { AssetFactory } from 'test/factories/asset.factory.js';
++import { AuthFactory } from 'test/factories/auth.factory.js';
++import { getDehydrated, getForAsset, getForSidecarWrite } from 'test/mappers.js';
++import { factory } from 'test/small.factory.js';
++import { newTestService } from 'test/utils.js';
++
++vi.mock('src/utils/embedded-date.js', () => ({
++  readEmbeddedDate: vi.fn(),
++  writeEmbeddedDate: vi.fn(),
++}));
++
++const target = '2022-02-03T01:02:03.456+05:30';
++const original = '2021-02-03T01:02:03.456+05:30';
++const different = { state: 'different', original, revision: 'v1' } as const;
++const match = { state: 'match', original: target, revision: 'v2' } as const;
++
++const fixture = () => {
++  const auth = AuthFactory.create();
++  const ownerId = auth.user.id;
++  const library = factory.library({ ownerId });
++  const asset = AssetFactory.from({ ownerId, libraryId: library.id, isExternal: true })
++    .file({ type: AssetFileType.Sidecar })
++    .exif({ dateTimeOriginal: new Date(target), timeZone: 'UTC+5:30' })
++    .build();
++  const row = { ...getForAsset(asset), library: getDehydrated(library) };
++  return { auth, asset, id: asset.id, row, captureDate: { ownerId, target } };
++};
++
++beforeEach(() => {
++  vi.mocked(readEmbeddedDate).mockReset().mockResolvedValue(different);
++  vi.mocked(writeEmbeddedDate).mockReset().mockResolvedValue(match);
++});
++
++const setupApi = () => {
++  const { sut, mocks } = newTestService(AssetService);
++  const data = fixture();
++  mocks.metadata.readTags.mockResolvedValue({ DateTimeOriginal: ExifDateTime.fromISO(target) });
++  mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([data.id]));
++  mocks.asset.getById.mockResolvedValue(data.row);
++  return { sut, mocks, ...data };
++};
++
++describe('Capture date API', () => {
++  it('requires ownership for both operations', async () => {
++    const { sut, mocks, auth, id } = setupApi();
++    mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
++    await expect(sut.captureDate(auth, id)).rejects.toThrow(BadRequestException);
++    await expect(sut.captureDate(auth, id, 'x')).rejects.toThrow(BadRequestException);
++    expect(mocks.asset.getById).not.toHaveBeenCalled();
++  });
++
++  it('reads only, verifies a single repair, and treats a repeated click as success', async () => {
++    const { sut, mocks, auth, id, asset } = setupApi();
++    const status = await sut.captureDate(auth, id);
++    expect(status).toMatchObject({ state: 'different', immich: target, original });
++    expect(mocks.metadata.writeTags).not.toHaveBeenCalled();
++    expect(writeEmbeddedDate).not.toHaveBeenCalled();
++    await expect(sut.captureDate(auth, id, status.revision)).resolves.toMatchObject({ state: 'match' });
++    expect(writeEmbeddedDate).toHaveBeenCalledWith(asset.originalPath, target, 'v1', expect.any(Function));
++    vi.mocked(readEmbeddedDate).mockResolvedValue(match);
++    await expect(sut.captureDate(auth, id, status.revision)).resolves.toMatchObject({ state: 'match' });
++    expect(writeEmbeddedDate).toHaveBeenCalledTimes(1);
++    expect(mocks.metadata.writeTags).not.toHaveBeenCalled();
++    expect(mocks.job.queue).toHaveBeenCalledTimes(1);
++    expect(mocks.lock.lock).toHaveBeenCalledWith(`metadata:${id}`);
++  });
++
++  it('rejects a stale original or database date before updating either file', async () => {
++    const { sut, mocks, auth, id, row } = setupApi();
++    const { revision } = await sut.captureDate(auth, id);
++    vi.mocked(readEmbeddedDate).mockResolvedValueOnce({ ...different, revision: 'v2' });
++    await expect(sut.captureDate(auth, id, revision)).resolves.toMatchObject({ state: 'stale' });
++    row.exifInfo!.dateTimeOriginal = '2023-01-01T00:00:00Z';
++    await expect(sut.captureDate(auth, id, revision)).resolves.toMatchObject({ state: 'stale' });
++    expect(mocks.metadata.writeTags).not.toHaveBeenCalled();
++    expect(writeEmbeddedDate).not.toHaveBeenCalled();
++  });
++
++  it('requires a reliable target when the original has no capture date', async () => {
++    const { sut, mocks, auth, id } = setupApi();
++    vi.mocked(readEmbeddedDate).mockResolvedValue({ ...different, state: 'missing', original: null });
++    mocks.metadata.readTags
++      .mockResolvedValueOnce({})
++      .mockResolvedValueOnce({ DateTimeOriginal: ExifDateTime.fromISO(target) });
++    await expect(sut.captureDate(auth, id)).resolves.toMatchObject({ state: 'ambiguous' });
++    await expect(sut.captureDate(auth, id)).resolves.toMatchObject({ state: 'missing' });
++  });
++
++  it('disables writes without a known timezone or for offline assets', async () => {
++    const { sut, auth, id, row } = setupApi();
++    row.exifInfo!.timeZone = null;
++    await expect(sut.captureDate(auth, id)).resolves.toMatchObject({ state: 'ambiguous' });
++    row.isOffline = true;
++    await expect(sut.captureDate(auth, id)).resolves.toMatchObject({ state: 'unavailable' });
++    expect(readEmbeddedDate).not.toHaveBeenCalled();
++  });
++
++  it('never returns private file errors and permits a fresh retry', async () => {
++    const { sut, auth, id } = setupApi();
++    vi.mocked(writeEmbeddedDate).mockRejectedValueOnce(new Error('private path'));
++    const { revision } = await sut.captureDate(auth, id);
++    const failed = await sut.captureDate(auth, id, revision);
++    expect(failed.state).toBe('failed');
++    expect(JSON.stringify(failed)).not.toContain('private path');
++    await expect(sut.captureDate(auth, id, revision)).resolves.toMatchObject({ state: 'match' });
++  });
++
++  it('marks web and one-ID absolute edits only', async () => {
++    const { sut, mocks, auth, id, row, captureDate } = setupApi();
++    mocks.asset.update.mockResolvedValue(row);
++    await sut.update(auth, id, { dateTimeOriginal: target });
++    const job = { name: JobName.SidecarWrite, data: { id, captureDate } };
++    expect(mocks.job.queue).toHaveBeenCalledWith(job);
++    await sut.updateAll(auth, { ids: [id], dateTimeOriginal: target });
++    expect(mocks.job.queueAll).toHaveBeenCalledWith([job]);
++    const ids = [id, factory.uuid()];
++    mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(ids));
++    await sut.updateAll(auth, { ids, dateTimeOriginal: target });
++    expect(mocks.job.queueAll).toHaveBeenLastCalledWith(
++      ids.map((id) => ({ name: JobName.SidecarWrite, data: { id } })),
++    );
++  });
++});
++
++const setupJob = () => {
++  const { sut, mocks } = newTestService(MetadataService);
++  const data = fixture();
++  mocks.asset.getById.mockResolvedValue(data.row);
++  mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(data.asset));
++  mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['dateTimeOriginal', 'timeZone']);
++  return { sut, mocks, ...data };
++};
++
++describe('Capture date jobs', () => {
++  it('skips stale jobs, applies the latest edit even after sidecar properties unlock', async () => {
++    const { sut, mocks, id, captureDate, asset } = setupJob();
++    await sut.handleSidecarWrite({ id, captureDate: { ...captureDate, target: original } });
++    expect(writeEmbeddedDate).not.toHaveBeenCalled();
++    mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
++    await sut.handleSidecarWrite({ id, captureDate });
++    expect(writeEmbeddedDate).toHaveBeenCalledWith(asset.originalPath, target, 'v1', expect.any(Function));
++  });
++
++  it('preserves normal sidecar processing for uploads and ordinary metadata edits', async () => {
++    const { sut, id, captureDate, row } = setupJob();
++    await expect(sut.handleSidecarWrite({ id })).resolves.toBe(JobStatus.Success);
++    row.isExternal = false;
++    await expect(sut.handleSidecarWrite({ id, captureDate })).resolves.toBe(JobStatus.Success);
++    expect(readEmbeddedDate).not.toHaveBeenCalled();
++  });
++
++  it('propagates sidecar errors before unlocking the date or writing the original', async () => {
++    const { sut, mocks, id, captureDate } = setupJob();
++    mocks.metadata.writeTags.mockRejectedValue(new Error('sidecar failed'));
++    await expect(sut.handleSidecarWrite({ id, captureDate })).rejects.toThrow('sidecar failed');
++    expect(mocks.asset.unlockProperties).not.toHaveBeenCalled();
++    expect(writeEmbeddedDate).not.toHaveBeenCalled();
++  });
++
++  it('reports an embedded failure and still extracts the corrected sidecar', async () => {
++    const { sut, mocks, id, captureDate } = setupJob();
++    vi.mocked(writeEmbeddedDate).mockRejectedValue(new Error('write failed'));
++    await expect(sut.handleSidecarWrite({ id, captureDate })).rejects.toThrow('Could not verify');
++    expect(mocks.job.queue).toHaveBeenCalledWith({
++      name: JobName.AssetExtractMetadata,
++      data: { id, source: 'sidecar-write' },
++    });
++    expect(mocks.lock.recordCaptureFailure).toHaveBeenCalledWith(id, target);
++  });
++});
+diff --git a/server/src/services/metadata.service.ts b/server/src/services/metadata.service.ts
+index eeb5892..89687bb 100644
+--- a/server/src/services/metadata.service.ts
++++ b/server/src/services/metadata.service.ts
+@@ -25,11 +25,13 @@ import {
+ import type { ArgOf } from 'src/repositories/event.repository.js';
+ import { ReverseGeocodeResult } from 'src/repositories/map.repository.js';
+ import { ImmichTags } from 'src/repositories/metadata.repository.js';
++import { Resource } from 'src/resource-paths.js';
+ import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
+ import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
+ import { BaseService } from 'src/services/base.service.js';
+ import type { JobOf } from 'src/types.js';
+ import { getAssetFiles } from 'src/utils/asset.util.js';
++import { checkCaptureDate } from 'src/utils/capture-date.js';
+ import { isAssetChecksumConstraint } from 'src/utils/database.js';
+ import { mergeTimeZone } from 'src/utils/date.js';
+ import { mimeTypes } from 'src/utils/mime-types.js';
+@@ -227,6 +229,7 @@ export class MetadataService extends BaseService {
+
+   @OnJob({ name: JobName.AssetExtractMetadata, queue: QueueName.MetadataExtraction })
+   async handleMetadataExtraction(data: JobOf<JobName.AssetExtractMetadata>) {
++    await using _lock = await this.lockRepository.lock(`metadata:${data.id}`);
+     const [{ metadata, reverseGeocoding }, asset] = await Promise.all([
+       this.getConfig({ withCache: true }),
+       this.assetJobRepository.getForMetadataExtraction(data.id),
+@@ -486,7 +489,41 @@ export class MetadataService extends BaseService {
+
+   @OnJob({ name: JobName.SidecarWrite, queue: QueueName.Sidecar })
+   async handleSidecarWrite(job: JobOf<JobName.SidecarWrite>): Promise<JobStatus> {
+-    const { id } = job;
++    const { id, captureDate } = job;
++    await using _lock = await this.lockRepository.lock(`metadata:${id}`);
++    const asset = captureDate ? await this.assetRepository.getById(id) : undefined;
++    if (!captureDate || !asset?.isExternal) {
++      return await this.writeSidecar(id, false);
++    }
++
++    try {
++      if (asset.isOffline) {
++        throw new Error('Original file offline');
++      }
++      const status = await this.writeSidecar(id, true);
++      if (status === JobStatus.Failed) {
++        return status;
++      }
++      const result = await checkCaptureDate(this.assetRepository, this.metadataRepository, id, captureDate.ownerId, {
++        expected: captureDate.target,
++      });
++      if (result.state === 'failed' || result.state === 'unavailable') {
++        await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'sidecar-write' } });
++        throw new Error('Could not verify the original file capture date');
++      }
++      if (result.state === 'match') {
++        await this.lockRepository.recordCaptureFailure(id);
++      }
++      return status;
++    } catch (error) {
++      await this.lockRepository.recordCaptureFailure(id, captureDate.target);
++      throw error;
++    } finally {
++      this.resourceRepository.send({ userIds: [captureDate.ownerId], changed: [Resource.asset({ id })] });
++    }
++  }
++
++  private async writeSidecar(id: string, strict: boolean): Promise<JobStatus> {
+     const asset = await this.assetJobRepository.getForSidecarWriteJob(id);
+     if (!asset) {
+       return JobStatus.Failed;
+@@ -527,7 +564,11 @@ export class MetadataService extends BaseService {
+       return JobStatus.Skipped;
+     }
+
+-    await this.metadataRepository.writeTags(sidecarPath, exif);
++    if (strict) {
++      await this.metadataRepository.writeTags(sidecarPath, exif, true);
++    } else {
++      await this.metadataRepository.writeTags(sidecarPath, exif);
++    }
+
+     if (asset.files.length === 0) {
+       await this.assetRepository.upsertFile({ assetId: id, type: AssetFileType.Sidecar, path: sidecarPath });
+diff --git a/server/src/types.ts b/server/src/types.ts
+index ed0269a..f6162e4 100644
+--- a/server/src/types.ts
++++ b/server/src/types.ts
+@@ -348,7 +348,7 @@ export type JobItem =
+   // Sidecar Scanning
+   | { name: JobName.SidecarQueueAll; data: IBaseJob }
+   | { name: JobName.SidecarCheck; data: IEntityJob }
+-  | { name: JobName.SidecarWrite; data: IEntityJob }
++  | { name: JobName.SidecarWrite; data: IEntityJob & { captureDate?: { ownerId: string; target: string } } }
+
+   // Facial Recognition
+   | { name: JobName.AssetDetectFacesQueueAll; data: IBaseJob }
+diff --git a/server/src/utils/capture-date.ts b/server/src/utils/capture-date.ts
+new file mode 100644
+index 0000000..466228e
+--- /dev/null
++++ b/server/src/utils/capture-date.ts
+@@ -0,0 +1,139 @@
++import { DateTime } from 'luxon';
++import { createHash } from 'node:crypto';
++import { AssetFileType, AssetStatus, AssetType } from 'src/enum.js';
++import type { AssetRepository } from 'src/repositories/asset.repository.js';
++import type { MetadataRepository } from 'src/repositories/metadata.repository.js';
++import { extractTimeZone, mergeTimeZone } from 'src/utils/date.js';
++import { readEmbeddedDate, writeEmbeddedDate } from 'src/utils/embedded-date.js';
++
++type CaptureDate = {
++  state: Awaited<ReturnType<typeof readEmbeddedDate>>['state'] | 'failed' | 'stale';
++  immich: string | null;
++  original: string | null;
++  revision: string;
++  writeFailed?: boolean;
++  wrote?: boolean;
++};
++
++export function dateIntent(ownerId: string, date?: string, zone?: string) {
++  if (!date || !extractTimeZone(date)) {
++    return {};
++  }
++  const target = DateTime.fromISO(date, { setZone: true });
++  const iso = (zone ? target.setZone(zone) : target).toISO();
++  return iso ? { captureDate: { ownerId, target: iso } } : {};
++}
++
++async function lookup(assets: AssetRepository, id: string, ownerId: string) {
++  const asset = await assets.getById(id, { exifInfo: true, files: true, library: true });
++  if (
++    !asset?.isExternal ||
++    !asset.libraryId ||
++    asset.library?.id !== asset.libraryId ||
++    asset.ownerId !== ownerId ||
++    asset.library.ownerId !== ownerId ||
++    asset.library.deletedAt ||
++    asset.deletedAt ||
++    asset.status !== AssetStatus.Active ||
++    (asset.type !== AssetType.Image && asset.type !== AssetType.Video)
++  ) {
++    return;
++  }
++
++  const zone = asset.exifInfo?.timeZone;
++  const target = zone ? mergeTimeZone(asset.exifInfo?.dateTimeOriginal, zone)?.toISO() : null;
++  const sidecar = asset.files?.find((file) => file.type === AssetFileType.Sidecar && !file.isEdited)?.path;
++  return { asset, target, sidecar };
++}
++
++export async function checkCaptureDate(
++  assets: AssetRepository,
++  metadata: MetadataRepository,
++  id: string,
++  ownerId: string,
++  { expected, revision, failure }: { expected?: string; revision?: string; failure?: string | null },
++): Promise<CaptureDate> {
++  const unavailable: CaptureDate = { state: 'unavailable', immich: null, original: null, revision: '' };
++  const current = await lookup(assets, id, ownerId);
++  if (!current) {
++    return { ...unavailable, state: 'unsupported' };
++  }
++  const { asset, target, sidecar } = current;
++  if (asset.isOffline) {
++    return unavailable;
++  }
++  if (!target) {
++    return { ...unavailable, state: 'ambiguous' };
++  }
++  if (expected && expected !== target) {
++    return { ...unavailable, state: 'stale', immich: target };
++  }
++
++  const path = asset.originalPath;
++  const embedded = await readEmbeddedDate(path, target);
++  const status: CaptureDate = {
++    state: embedded.state,
++    immich: target,
++    original: embedded.original,
++    revision: createHash('sha256')
++      .update(JSON.stringify([id, asset.libraryId, path, target, embedded.original, embedded.revision]))
++      .digest('hex'),
++  };
++
++  if (failure === target && (embedded.state === 'different' || embedded.state === 'missing')) {
++    status.writeFailed = true;
++  }
++  if (embedded.state !== 'missing' && embedded.state !== 'different') {
++    return status;
++  }
++  const tags =
++    !expected && sidecar && (revision || embedded.state === 'missing') ? await metadata.readTags(sidecar) : undefined;
++  const date = tags?.DateTimeOriginal;
++  const sidecarMatches = date && typeof date !== 'string' && date.hasZone && date.toMillis() === Date.parse(target);
++  if (embedded.state === 'missing' && !expected && !status.writeFailed && !sidecarMatches) {
++    return { ...status, state: 'ambiguous' };
++  }
++  if (!expected && revision === undefined) {
++    return status;
++  }
++  if (revision !== undefined && revision !== status.revision) {
++    return { ...status, state: 'stale' };
++  }
++
++  const isCurrent = async () => {
++    const latest = await lookup(assets, id, ownerId);
++    return (
++      latest?.target === target &&
++      latest.asset.originalPath === path &&
++      !latest.asset.isOffline &&
++      latest.asset.libraryId === asset.libraryId &&
++      (latest.sidecar === sidecar || (!sidecar && status.writeFailed === true && latest.sidecar === `${path}.xmp`))
++    );
++  };
++  try {
++    if (!(await isCurrent())) {
++      return { ...status, state: 'stale' };
++    }
++    if (!expected && (sidecar || status.writeFailed)) {
++      const sidecarPath = sidecar ?? `${path}.xmp`;
++      if (!sidecarMatches) {
++        await metadata.writeTags(sidecarPath, { DateTimeOriginal: target }, true);
++      }
++      if (!sidecar) {
++        await assets.upsertFile({ assetId: id, type: AssetFileType.Sidecar, path: sidecarPath });
++      }
++      if (status.writeFailed) {
++        await assets.unlockProperties(id, ['dateTimeOriginal', 'timeZone']);
++      }
++    }
++    const result = await writeEmbeddedDate(path, target, embedded.revision, isCurrent);
++    if (!(await isCurrent())) {
++      return { ...status, state: 'stale' };
++    }
++    return result.state === 'match'
++      ? { ...status, state: 'match', original: result.original, writeFailed: false, wrote: true }
++      : { ...status, state: 'failed' };
++  } catch {
++    return { ...status, state: 'failed' };
++  }
++}
+diff --git a/server/src/utils/embedded-date.spec.ts b/server/src/utils/embedded-date.spec.ts
+new file mode 100644
+index 0000000..21afb8b
+--- /dev/null
++++ b/server/src/utils/embedded-date.spec.ts
+@@ -0,0 +1,156 @@
++/* eslint-disable unicorn/no-await-expression-member -- Fixture assertions inspect individual async results. */
++import { execFile, spawnSync } from 'node:child_process';
++import { chmod, link, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { promisify } from 'node:util';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { readEmbeddedDate, writeEmbeddedDate } from 'src/utils/embedded-date.js';
++
++const run = promisify(execFile);
++const target = '2025-03-01T23:45:32.567-07:00';
++const toolsAvailable = spawnSync('exiftool', ['-ver']).status === 0 && spawnSync('ffmpeg', ['-version']).status === 0;
++const aclToolsAvailable = ['setfacl', 'getfacl', 'setfattr', 'getfattr'].every(
++  (tool) => spawnSync(tool, ['--version']).status === 0,
++);
++let directory: string;
++
++const metadata = (path: string, ...args: string[]) =>
++  run('exiftool', ['-config', '', '-api', 'QuickTimeUTC=1', ...args, path], {
++    env: { ...process.env, TZ: 'UTC' },
++  });
++
++async function fixture(extension: string) {
++  const path = join(directory, `synthetic.${extension}`);
++  const args = ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=48x32:rate=5'];
++  if (extension === 'mp4' || extension === 'mov') {
++    args.push('-f', 'lavfi', '-i', 'sine', '-t', '1', '-pix_fmt', 'yuv420p', '-c:v', 'mpeg4', '-c:a', 'aac');
++  } else {
++    args.push('-frames:v', '1');
++  }
++  await run('ffmpeg', [...args, path]);
++  return path;
++}
++
++const digest = async (path: string) =>
++  (await run('ffmpeg', ['-v', 'error', '-i', path, '-map', '0', '-f', 'streamhash', '-'])).stdout;
++
++describe.skipIf(!toolsAvailable)('embedded capture dates with ExifTool and ffmpeg', () => {
++  beforeEach(async () => {
++    directory = await mkdtemp(join(tmpdir(), 'embedded-date-'));
++  });
++
++  afterEach(async () => {
++    await rm(directory, { recursive: true, force: true });
++  });
++
++  it.each(['jpg', 'mp4', 'mov'])(
++    'round trips an offset and preserves decoded streams for %s',
++    { timeout: 30_000 },
++    async (extension) => {
++      const path = await fixture(extension);
++      const comment = extension === 'jpg' ? 'Comment' : 'Keys:Description';
++      await metadata(path, '-overwrite_original', `-${comment}=Fixture metadata`);
++      await chmod(path, 0o640);
++      const original = await stat(path, { bigint: true });
++      const before = await digest(path);
++      const status = await readEmbeddedDate(path, target);
++      expect(status.state).toBe('missing');
++      const after = await writeEmbeddedDate(path, target, status.revision);
++      expect(after).toMatchObject({ state: 'match', original: target });
++      expect(await digest(path)).toBe(before);
++      expect(await stat(path, { bigint: true })).toMatchObject({
++        mode: original.mode,
++        uid: original.uid,
++        gid: original.gid,
++        mtimeNs: original.mtimeNs,
++      });
++      expect((await metadata(path, '-s3', `-${comment}`)).stdout.trim()).toBe('Fixture metadata');
++      if (extension !== 'jpg') {
++        expect((await metadata(path, '-s3', '-QuickTime:CreateDate')).stdout.trim()).toBe('2025:03:02 06:45:32+00:00');
++      }
++      expect((await readEmbeddedDate(path, '2025-03-02T06:45:32.567Z')).state).toBe('match');
++      expect((await writeEmbeddedDate(path, target, status.revision)).revision).toBe(after.revision);
++    },
++  );
++
++  it('detects a historical mismatch without changing the original', async () => {
++    const path = await fixture('jpg');
++    await metadata(path, '-overwrite_original', '-ExifIFD:DateTimeOriginal=2025:01:01 08:45:32');
++    const bytes = await readFile(path);
++    const status = await readEmbeddedDate(path, target);
++    expect(status).toMatchObject({ state: 'different', original: '2025-01-01T08:45:32' });
++    expect(await readFile(path)).toEqual(bytes);
++    expect((await writeEmbeddedDate(path, target, status.revision)).state).toBe('match');
++  });
++
++  it('discards a staged copy if the asset changed while writing', async () => {
++    const path = await fixture('jpg');
++    const bytes = await readFile(path);
++    const status = await readEmbeddedDate(path, target);
++    await expect(writeEmbeddedDate(path, target, status.revision, () => Promise.resolve(false))).rejects.toThrow(
++      'Original changed',
++    );
++    expect(await readFile(path)).toEqual(bytes);
++  });
++
++  it('rejects a stale revision without replacing the newer original', async () => {
++    const path = await fixture('jpg');
++    const status = await readEmbeddedDate(path, target);
++    await metadata(path, '-overwrite_original', '-Comment=Concurrent edit');
++    const bytes = await readFile(path);
++    await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow('Original changed');
++    expect(await readFile(path)).toEqual(bytes);
++  });
++
++  it('distinguishes unsupported, unavailable and conflicting metadata', async () => {
++    const png = await fixture('png');
++    expect((await readEmbeddedDate(png, target)).state).toBe('unsupported');
++    expect((await readEmbeddedDate(join(directory, 'missing.jpg'), target)).state).toBe('unavailable');
++    const path = await fixture('mp4');
++    await metadata(
++      path,
++      '-overwrite_original',
++      '-Keys:CreationDate=2025:03:01 23:45:32-07:00',
++      '-QuickTime:CreateDate=2025:03:01 23:45:32+00:00',
++    );
++    const status = await readEmbeddedDate(path, target);
++    expect(status.state).toBe('ambiguous');
++    await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow('cannot be written safely');
++  });
++
++  it.skipIf(process.getuid?.() === 0)(
++    'preserves the original after a write permission failure and allows retry',
++    async () => {
++      const path = await fixture('jpg');
++      await chmod(path, 0o440);
++      const bytes = await readFile(path);
++      const status = await readEmbeddedDate(path, target);
++      await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow(/EACCES|EPERM/);
++      expect(await readFile(path)).toEqual(bytes);
++      await chmod(path, 0o640);
++      const retry = await readEmbeddedDate(path, target);
++      expect(await writeEmbeddedDate(path, target, retry.revision)).toMatchObject({ state: 'match' });
++    },
++  );
++
++  it.skipIf(!aclToolsAvailable)('preserves ACLs and extended attributes on replacement', async () => {
++    const path = await fixture('jpg');
++    await run('setfacl', ['-m', 'u:65534:r--', path]);
++    await run('setfattr', ['-n', 'user.fixture', '-v', 'metadata', path]);
++    const before = await run('getfacl', ['-cn', path]);
++    const status = await readEmbeddedDate(path, target);
++    expect(await writeEmbeddedDate(path, target, status.revision)).toMatchObject({ state: 'match' });
++    expect((await run('getfacl', ['-cn', path])).stdout).toBe(before.stdout);
++    expect((await run('getfattr', ['--only-values', '-n', 'user.fixture', path])).stdout).toBe('metadata');
++  });
++
++  it('refuses symlink and hardlink replacements', async () => {
++    const path = await fixture('jpg');
++    const symlinked = join(directory, 'symlink.jpg');
++    await symlink(path, symlinked);
++    expect((await readEmbeddedDate(symlinked, target)).state).toBe('unavailable');
++    await link(path, join(directory, 'hardlink.jpg'));
++    expect((await readEmbeddedDate(path, target)).state).toBe('unavailable');
++  });
++});
+diff --git a/server/src/utils/embedded-date.ts b/server/src/utils/embedded-date.ts
+new file mode 100644
+index 0000000..e36651d
+--- /dev/null
++++ b/server/src/utils/embedded-date.ts
+@@ -0,0 +1,247 @@
++import { DateTime } from 'luxon';
++import { execFile } from 'node:child_process';
++import { constants } from 'node:fs';
++import { lstat, mkdtemp, open, rename, rm } from 'node:fs/promises';
++import { basename, dirname, join, resolve } from 'node:path';
++import { promisify } from 'node:util';
++
++const run = promisify(execFile);
++const captureTags = new Set([
++  'SubSecDateTimeOriginal',
++  'SubSecCreateDate',
++  'DateTimeOriginal',
++  'CreationDate',
++  'CreateDate',
++  'MediaCreateDate',
++  'DateTimeCreated',
++  'GPSDateTime',
++  'DateTimeUTC',
++  'SonyDateTime2',
++  'SourceImageCreateTime',
++]);
++const videoClockTags = ['CreateDate', 'TrackCreateDate', 'MediaCreateDate'];
++const exiftoolOptions = ['-config', '', '-api', 'LargeFileSupport=1', '-api', 'QuickTimeUTC=1'];
++const processOptions = {
++  env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' },
++  timeout: 120_000,
++  maxBuffer: 1024 * 1024,
++};
++
++type Status = {
++  state: 'match' | 'different' | 'missing' | 'ambiguous' | 'unsupported' | 'unavailable';
++  original: string | null;
++  revision: string;
++};
++type Format = 'JPEG' | 'MP4' | 'MOV';
++const isSupportedFormat = (format: unknown): format is Format => ['JPEG', 'MP4', 'MOV'].includes(String(format));
++type Tag = { group: string; name: string; value: string };
++type ParsedDate = { value: DateTime; offset: boolean; precision: number };
++
++const parseDate = (raw: string): ParsedDate | undefined => {
++  // Use UTC as the arithmetic frame for offset-free wall times, without assigning an offset to them.
++  const iso = raw.replace(/^(\d{4}):(\d{2}):(\d{2}) /, '$1-$2-$3T');
++  const parts = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(iso);
++  if (!parts || iso.startsWith('0000')) {
++    return;
++  }
++  const value = DateTime.fromISO(iso, { zone: 'utc', setZone: true });
++  if (value.isValid) {
++    return { value, offset: Boolean(parts[2]), precision: Math.min(parts[1]?.length ?? 0, 3) };
++  }
++};
++
++const matches = (left: ParsedDate, right: ParsedDate) => {
++  const precision = 10 ** (3 - Math.min(left.precision, right.precision));
++  const wallTime = (date: ParsedDate) => date.value.toMillis() + date.value.offset * 60_000;
++  const knownOffsets = left.offset && right.offset;
++  return (
++    Math.floor((knownOffsets ? left.value.toMillis() : wallTime(left)) / precision) ===
++    Math.floor((knownOffsets ? right.value.toMillis() : wallTime(right)) / precision)
++  );
++};
++
++const fileRevision = async (path: string) => {
++  const stats = await lstat(path, { bigint: true });
++  if (!stats.isFile() || stats.nlink !== 1n) {
++    throw new Error('Original must be a regular file with a single link');
++  }
++  return [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs].join(':');
++};
++
++function photoDates(tags: Tag[]) {
++  const originals = tags.filter(({ name }) => name === 'DateTimeOriginal' || name === 'SubSecDateTimeOriginal');
++  const primary =
++    originals.find(({ group }) => group === 'Composite') ?? originals.find(({ group }) => group === 'ExifIFD');
++  if (!primary || originals.some(({ group }) => group !== 'Composite' && group !== 'ExifIFD')) {
++    return originals.length > 0 || tags.some(({ name }) => captureTags.has(name)) ? [] : undefined;
++  }
++  if (originals.filter(({ group }) => group === 'ExifIFD').length > 1) {
++    return [];
++  }
++  const candidates = originals.filter((tag) => primary.group !== 'Composite' || tag.group !== 'ExifIFD');
++  if (primary.group !== 'Composite') {
++    candidates.push(...tags.filter(({ name }) => name === 'SubSecCreateDate'));
++  }
++  return candidates.map(({ value }) => parseDate(value));
++}
++
++function videoDates(tags: Tag[]) {
++  const isClock = ({ group, name }: Tag) =>
++    (group === 'QuickTime' && name === 'CreateDate') || (/^Track\d+$/.test(group) && videoClockTags.includes(name));
++  const isKeys = ({ group, name }: Tag) => group === 'Keys' && name === 'CreationDate';
++  const clocks = tags.filter((tag) => isClock(tag) && !tag.value.startsWith('0000:00:00 00:00:00'));
++  const keys = tags.filter((tag) => isKeys(tag));
++  if (tags.some((tag) => captureTags.has(tag.name) && !isKeys(tag) && !isClock(tag))) {
++    return [];
++  }
++  if (keys.length === 0 && clocks.length === 0) {
++    return;
++  }
++  if (keys.length === 0 && clocks.every(({ name }) => name === 'TrackCreateDate')) {
++    return [];
++  }
++  // With QuickTimeUTC enabled under TZ=UTC, integer movie and track clocks are UTC.
++  const ordered = [
++    ...keys,
++    ...clocks.filter(({ group }) => group === 'QuickTime'),
++    ...clocks.filter(({ name }) => name === 'MediaCreateDate'),
++    ...clocks.filter(({ name }) => name === 'TrackCreateDate'),
++  ];
++  return ordered.map(({ value }) => {
++    const date = parseDate(value);
++    return date?.offset ? date : undefined;
++  });
++}
++
++async function inspect(path: string, target: string): Promise<Status & { format?: Format }> {
++  const revision = await fileRevision(path);
++  const wanted = parseDate(target);
++  if (!wanted?.offset) {
++    return { state: 'ambiguous', original: null, revision };
++  }
++
++  const { stdout, stderr } = await run(
++    'exiftool',
++    [
++      ...exiftoolOptions,
++      '-json',
++      '-a',
++      '-G1:4',
++      '-FileType',
++      '-Warning',
++      '-Error',
++      ...[...captureTags, 'TrackCreateDate'].map((tag) => `-${tag}`),
++      path,
++    ],
++    processOptions,
++  );
++  const [entry] = JSON.parse(stdout) as Record<string, unknown>[];
++  if (stderr || Object.keys(entry).some((key) => /:(?:Warning|Error)$/.test(key))) {
++    throw new Error('Original metadata could not be read safely');
++  }
++  if ((await fileRevision(path)) !== revision) {
++    throw new Error('Original changed while reading capture metadata');
++  }
++
++  const format = entry['File:FileType'];
++  if (!isSupportedFormat(format)) {
++    return { state: 'unsupported', original: null, revision };
++  }
++  const tags = Object.entries(entry).map(([key, value]) => {
++    const parts = key.split(':');
++    return { group: parts[0], name: parts.at(-1)!, value: String(value) };
++  });
++  const dates = format === 'JPEG' ? photoDates(tags) : videoDates(tags);
++  if (!dates) {
++    return { state: 'missing', original: null, revision, format };
++  }
++  const [first] = dates;
++  if (!first || dates.some((date) => !date || !matches(first, date))) {
++    return { state: 'ambiguous', original: null, revision, format };
++  }
++  return {
++    state: matches(first, wanted) ? 'match' : 'different',
++    original: first.value.toISO({ includeOffset: first.offset, suppressMilliseconds: first.precision === 0 }),
++    revision,
++    format,
++  };
++}
++
++export async function readEmbeddedDate(path: string, target: string): Promise<Status> {
++  try {
++    return await inspect(resolve(path), target);
++  } catch {
++    return { state: 'unavailable', original: null, revision: '' };
++  }
++}
++
++export async function writeEmbeddedDate(
++  path: string,
++  target: string,
++  revision: string,
++  isCurrent?: () => Promise<boolean>,
++): Promise<Status> {
++  const original = resolve(path);
++  const current = await inspect(original, target);
++  if (current.state === 'match') {
++    return current;
++  }
++  if (current.revision !== revision) {
++    throw new Error('Original changed since its capture date was checked');
++  }
++  const wanted = parseDate(target);
++  if (!wanted?.offset || !current.format || (current.state !== 'different' && current.state !== 'missing')) {
++    throw new Error('Original capture date cannot be written safely');
++  }
++
++  // Check file write permission before staging, since replacing a file only requires directory access.
++  const file = await open(original, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++  await file.close();
++  const directory = await mkdtemp(join(dirname(original), '.immich-capture-date-'));
++  try {
++    const staged = join(directory, basename(original));
++    await run('cp', ['--preserve=mode,ownership,timestamps,xattr', '--', original, staged], processOptions);
++    const wall = wanted.value.toFormat('yyyy:MM:dd HH:mm:ss');
++    const fraction = wanted.value.toFormat('SSS');
++    const offset = wanted.value.toFormat('ZZ');
++    const date = `${wall}.${fraction}${offset}`;
++    const assignments =
++      current.format === 'JPEG'
++        ? [
++            `-ExifIFD:DateTimeOriginal=${wall}`,
++            `-ExifIFD:SubSecTimeOriginal=${fraction}`,
++            `-ExifIFD:OffsetTimeOriginal=${offset}`,
++          ]
++        : [`-Keys:CreationDate=${date}`, ...videoClockTags.map((tag) => `-QuickTime:${tag}=${wall}${offset}`)];
++    const { stderr } = await run(
++      'exiftool',
++      [...exiftoolOptions, '-overwrite_original_in_place', ...assignments, staged],
++      processOptions,
++    );
++    const verified = await inspect(staged, target);
++    if (stderr || verified.state !== 'match') {
++      throw new Error('The staged file did not verify after writing its capture date');
++    }
++    await run('touch', ['--reference', original, '--', staged], processOptions);
++    const sourceStats = await lstat(original);
++    const stagedStats = await lstat(staged);
++    if (
++      sourceStats.mode !== stagedStats.mode ||
++      sourceStats.uid !== stagedStats.uid ||
++      sourceStats.gid !== stagedStats.gid
++    ) {
++      throw new Error('Original permissions could not be preserved');
++    }
++    if ((isCurrent && !(await isCurrent())) || (await fileRevision(original)) !== revision) {
++      throw new Error('Original changed while staging its capture date');
++    }
++    await rename(staged, original);
++    const result = await inspect(original, target);
++    if (result.state !== 'match') {
++      throw new Error('The original did not verify after writing its capture date');
++    }
++    return result;
++  } finally {
++    await rm(directory, { recursive: true, force: true });
++  }
++}
+diff --git a/server/test/repositories/config.repository.mock.ts b/server/test/repositories/config.repository.mock.ts
+index fdeb2f1..ea05ae5 100644
+--- a/server/test/repositories/config.repository.mock.ts
++++ b/server/test/repositories/config.repository.mock.ts
+@@ -8,6 +8,7 @@ export const envData: EnvData = {
+   environment: ImmichEnvironment.Production,
+   logFormat: LogFormat.Console,
+   configOverrides: {},
++  configIgnoreDb: false,
+   deprecatedConfigVariables: [],
+
+   buildMetadata: {},
+diff --git a/web/src/lib/components/asset-viewer/DetailPanelCaptureDate.svelte b/web/src/lib/components/asset-viewer/DetailPanelCaptureDate.svelte
+new file mode 100644
+index 0000000..f848b67
+--- /dev/null
++++ b/web/src/lib/components/asset-viewer/DetailPanelCaptureDate.svelte
+@@ -0,0 +1,137 @@
++<script lang="ts">
++  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
++  import { getAssetCaptureDateQuery, syncAssetCaptureDateMutation } from '#lib/queries/asset.query.ts';
++  import { createMutation, createQuery, queryClient } from '#lib/queries/client.ts';
++  import { locale } from '#lib/stores/preferences.store.ts';
++  import { Button, Icon } from '@immich/ui';
++  import { mdiAlertOutline } from '@mdi/js';
++  import { DateTime } from 'luxon';
++  import { onDestroy, onMount } from 'svelte';
++  import { t } from 'svelte-i18n';
++
++  const { assetId }: { assetId: string } = $props();
++  const statusQuery = createQuery(() => getAssetCaptureDateQuery(assetId));
++  const sync = createMutation(syncAssetCaptureDateMutation);
++  let writing = $state(false);
++  let mounted = true;
++  onDestroy(() => {
++    mounted = false;
++  });
++  const status = $derived(statusQuery.data);
++  const captureState = $derived(status?.state);
++  const different = $derived(captureState === 'different' || captureState === 'missing');
++  const writeFailed = $derived(
++    sync.isError || captureState === 'failed' || sync.data?.state === 'different' || sync.data?.state === 'missing',
++  );
++  const canWrite = $derived(different && !writeFailed && !statusQuery.isError);
++
++  onMount(() =>
++    eventManager.on({
++      AssetUpdate: ({ id }) => {
++        if (id === assetId && !writing) {
++          void refresh();
++        }
++      },
++    }),
++  );
++
++  const refresh = async () => {
++    const result = await statusQuery.refetch();
++    if (mounted && result.isSuccess) {
++      sync.reset();
++    }
++  };
++
++  const writeDate = async () => {
++    if (!canWrite || !status || writing || statusQuery.isFetching) {
++      return;
++    }
++
++    writing = true;
++    const result = await sync.mutateAsync([assetId, status.revision]).catch(() => undefined);
++    if (mounted) {
++      if (result) {
++        await queryClient.cancelQueries({ queryKey: getAssetCaptureDateQuery(assetId).queryKey, exact: true });
++      }
++      if (mounted && result) {
++        queryClient.setQueryData(getAssetCaptureDateQuery(assetId).queryKey, result);
++      }
++      writing = false;
++    }
++  };
++
++  const formatDate = (value: string) => {
++    const hasOffset = /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
++    const date = DateTime.fromISO(value, { zone: 'utc', setZone: true });
++    if (!date.isValid) {
++      return value;
++    }
++    const formatted = date.toLocaleString(
++      {
++        ...DateTime.DATETIME_MED_WITH_SECONDS,
++        fractionalSecondDigits: date.millisecond ? 3 : undefined,
++        timeZoneName: hasOffset ? 'longOffset' : undefined,
++      },
++      { locale: $locale },
++    );
++    return hasOffset ? formatted : $t('capture_date_local', { values: { date: formatted } });
++  };
++
++  const messages = {
++    different: 'capture_date_differs',
++    missing: 'capture_date_missing',
++    ambiguous: 'capture_date_ambiguous',
++    unsupported: 'capture_date_unsupported',
++    unavailable: 'capture_date_unavailable',
++    stale: 'capture_date_stale',
++  } as const;
++  const message = $derived(
++    captureState && captureState !== 'match' && captureState !== 'failed' ? messages[captureState] : undefined,
++  );
++</script>
++
++<div class="min-w-0 text-sm">
++  <div aria-live="polite">
++    {#if message}
++      <p class="flex items-center gap-2 font-medium">
++        <Icon icon={mdiAlertOutline} size="20" />
++        {$t(message)}
++      </p>
++    {/if}
++    {#if captureState && captureState !== 'match' && (status?.immich || status?.original)}
++      <dl class="my-2 flex flex-col gap-1 wrap-anywhere">
++        {#if status?.immich}
++          <div>
++            <dt class="font-medium">{$t('capture_date_immich')}</dt>
++            <dd>{formatDate(status.immich)}</dd>
++          </div>
++        {/if}
++        {#if status?.original}
++          <div>
++            <dt class="font-medium">{$t('capture_date_original')}</dt>
++            <dd>{formatDate(status.original)}</dd>
++          </div>
++        {/if}
++      </dl>
++    {/if}
++    {#if writing}
++      <p>{$t('capture_date_writing')}</p>
++    {:else if writeFailed || status?.writeFailed}
++      <p>{$t('capture_date_write_failed')}</p>
++    {:else if statusQuery.isError}
++      <p>{$t('capture_date_check_failed')}</p>
++    {/if}
++  </div>
++  {#if canWrite || writing}
++    <Button
++      class="mt-2 max-w-full whitespace-normal"
++      size="small"
++      disabled={writing || statusQuery.isFetching}
++      onclick={writeDate}
++    >
++      {$t('capture_date_write')}
++    </Button>
++  {:else if writeFailed || statusQuery.isError || captureState === 'stale' || captureState === 'unavailable'}
++    <Button class="mt-2" size="small" disabled={statusQuery.isFetching} onclick={refresh}>{$t('retry')}</Button>
++  {/if}
++</div>
+diff --git a/web/src/lib/components/asset-viewer/DetailPanelDate.spec.ts b/web/src/lib/components/asset-viewer/DetailPanelDate.spec.ts
+new file mode 100644
+index 0000000..e22fc08
+--- /dev/null
++++ b/web/src/lib/components/asset-viewer/DetailPanelDate.spec.ts
+@@ -0,0 +1,145 @@
++import DetailPanelDate from '#lib/components/asset-viewer/DetailPanelDate.svelte';
++import { authManager } from '#lib/managers/auth-manager.svelte.ts';
++import { eventManager } from '#lib/managers/event-manager.svelte.ts';
++import { queryClient } from '#lib/queries/client.ts';
++import { factory } from '#test/unit/factories.ts';
++import { setPage } from '#test/unit/mocks/app-state.svelte.ts';
++import { afterEach, beforeEach, expect, test, vi } from 'vitest';
++import { render } from 'vitest-browser-svelte';
++import { page, userEvent } from 'vitest/browser';
++
++const immich = '2020-01-02T00:30:00+04:00';
++const original = '2020-01-01T23:30:00';
++const different = { state: 'different', immich, original, revision: 'first' };
++const match = { ...different, state: 'match', original: immich };
++
++const makeExternalAsset = () => factory.asset({ ownerId: authManager.user.id, libraryId: 'external-library' });
++const writeButton = () => page.getByRole('button', { name: 'capture_date_write' });
++const warning = () => page.getByText('capture_date_differs');
++
++beforeEach(() => {
++  authManager.setUser(factory.user());
++  authManager.setPreferences(factory.preferences());
++});
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++  queryClient.clear();
++  setPage({ route: { id: null } });
++});
++
++test('only an external asset owner gets a comparison', async () => {
++  const fetchStatus = vi.fn(() => Promise.resolve(Response.json(different)));
++  vi.stubGlobal('fetch', fetchStatus);
++  const asset = makeExternalAsset();
++  const { rerender } = await render(DetailPanelDate, { asset: { ...asset, ownerId: 'another-owner' } });
++  await expect.element(writeButton()).not.toBeInTheDocument();
++  await rerender({ asset: { ...asset, libraryId: null } });
++  await expect.element(writeButton()).not.toBeInTheDocument();
++  setPage({ route: { id: '/(user)/share/[key]/[[photos=photos]]/[[assetId=id]]' } });
++  await rerender({ asset });
++  await expect.element(writeButton()).not.toBeInTheDocument();
++  expect(fetchStatus).not.toHaveBeenCalled();
++  setPage({ route: { id: null } });
++  await expect.element(warning()).toBeVisible();
++  expect(fetchStatus).toHaveBeenCalledExactlyOnceWith(
++    `/api/assets/${asset.id}/capture-date`,
++    expect.objectContaining({ signal: expect.any(AbortSignal) }),
++  );
++});
++
++test('keyboard write stays pending and clears the warning after verified success on a narrow screen', async () => {
++  const pending = Promise.withResolvers<Response>();
++  const fetchStatus = vi.fn(async (_url: string, options?: RequestInit) =>
++    options?.method === 'POST' ? pending.promise : Response.json(different),
++  );
++  vi.stubGlobal('fetch', fetchStatus);
++  await page.viewport(260, 750);
++  try {
++    const { container } = await render(DetailPanelDate, { asset: makeExternalAsset() });
++    await expect.element(page.getByText('capture_date_immich', { exact: true })).toBeVisible();
++    await expect.element(page.getByText('capture_date_original', { exact: true })).toBeVisible();
++    await expect.element(page.getByText(/GMT\+04:00/)).toBeVisible();
++    expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
++    (page.getByTestId('detail-panel-edit-date-button').element() as HTMLElement).focus();
++    await userEvent.tab();
++    await expect.element(writeButton()).toHaveFocus();
++    await userEvent.keyboard('{Enter}');
++    await expect.element(writeButton()).toBeDisabled();
++    await expect.element(warning()).toBeVisible();
++    await expect.element(page.getByText('capture_date_writing')).toBeVisible();
++    await userEvent.keyboard('{Enter}');
++    expect(fetchStatus).toHaveBeenCalledTimes(2);
++    expect(fetchStatus.mock.calls[1][1]?.body).toBe(JSON.stringify({ revision: different.revision }));
++    pending.resolve(Response.json(match));
++    await expect.element(warning()).not.toBeInTheDocument();
++    await expect.element(writeButton()).not.toBeInTheDocument();
++  } finally {
++    await page.viewport(1280, 720);
++  }
++});
++
++test.each(['stale', 'failed'])('requires a fresh comparison after a %s write', async (state) => {
++  const fetchStatus = vi
++    .fn()
++    .mockResolvedValueOnce(Response.json(different))
++    .mockResolvedValueOnce(Response.json({ ...different, state, revision: 'changed' }))
++    .mockResolvedValueOnce(Response.json({ ...different, revision: 'refreshed' }))
++    .mockResolvedValueOnce(Response.json(match));
++  vi.stubGlobal('fetch', fetchStatus);
++  await render(DetailPanelDate, { asset: makeExternalAsset() });
++  await writeButton().click();
++  await expect
++    .element(page.getByText(state === 'stale' ? 'capture_date_stale' : 'capture_date_write_failed'))
++    .toBeVisible();
++  await expect.element(writeButton()).not.toBeInTheDocument();
++  await page.getByRole('button', { name: 'retry' }).click();
++  await writeButton().click();
++  expect(fetchStatus.mock.calls[3][1]?.body).toBe(JSON.stringify({ revision: 'refreshed' }));
++  await expect.element(warning()).not.toBeInTheDocument();
++});
++
++test.each(['read', 'write'])('ignores a late %s response from the previous asset', async (operation) => {
++  const pending = Promise.withResolvers<Response>();
++  const asset = makeExternalAsset();
++  const next = makeExternalAsset();
++  const fetchStatus = vi.fn(async (url: string, options?: RequestInit) => {
++    if (url.includes(next.id)) {
++      return Response.json({ ...different, state: 'missing', original: null });
++    }
++    return operation === 'read' || options?.method === 'POST' ? pending.promise : Response.json(different);
++  });
++  vi.stubGlobal('fetch', fetchStatus);
++  const { rerender } = await render(DetailPanelDate, { asset });
++  if (operation === 'write') {
++    await writeButton().click();
++  }
++  await expect.poll(() => fetchStatus).toHaveBeenCalled();
++  await rerender({ asset: next });
++  await expect.element(page.getByText('capture_date_missing')).toBeVisible();
++  pending.resolve(Response.json(operation === 'read' ? different : match));
++  await expect.element(page.getByText('capture_date_missing')).toBeVisible();
++  await expect.element(warning()).not.toBeInTheDocument();
++});
++
++test('refreshes the open comparison after an asset update', async () => {
++  const fetchStatus = vi
++    .fn()
++    .mockResolvedValueOnce(Response.json(different))
++    .mockResolvedValueOnce(Response.json(match));
++  vi.stubGlobal('fetch', fetchStatus);
++  const asset = makeExternalAsset();
++  await render(DetailPanelDate, { asset });
++  await expect.element(warning()).toBeVisible();
++  eventManager.emit('AssetUpdate', asset);
++  await expect.element(warning()).not.toBeInTheDocument();
++  expect(fetchStatus).toHaveBeenCalledTimes(2);
++});
++
++test('offers writeback when a background write failed and the current comparison is safe', async () => {
++  const fetchStatus = vi.fn(() => Promise.resolve(Response.json({ ...different, writeFailed: true })));
++  vi.stubGlobal('fetch', fetchStatus);
++  await render(DetailPanelDate, { asset: makeExternalAsset() });
++  await expect.element(page.getByText('capture_date_write_failed')).toBeVisible();
++  await expect.element(writeButton()).toBeEnabled();
++});
+diff --git a/web/src/lib/components/asset-viewer/DetailPanelDate.svelte b/web/src/lib/components/asset-viewer/DetailPanelDate.svelte
+index b5626c3..349b65a 100644
+--- a/web/src/lib/components/asset-viewer/DetailPanelDate.svelte
++++ b/web/src/lib/components/asset-viewer/DetailPanelDate.svelte
+@@ -1,4 +1,5 @@
+ <script lang="ts">
++  import DetailPanelCaptureDate from '#lib/components/asset-viewer/DetailPanelCaptureDate.svelte';
+   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+   import AssetChangeDateModal from '#lib/modals/AssetChangeDateModal.svelte';
+   import { locale } from '#lib/stores/preferences.store.ts';
+@@ -84,3 +85,9 @@
+     </div>
+   </div>
+ {/if}
++
++{#if isOwner && !authManager.isSharedLink && asset.libraryId}
++  {#key asset.id}
++    <DetailPanelCaptureDate assetId={asset.id} />
++  {/key}
++{/if}
+diff --git a/web/src/lib/queries/asset.query.ts b/web/src/lib/queries/asset.query.ts
+index 6ad1cbd..4cb44b5 100644
+--- a/web/src/lib/queries/asset.query.ts
++++ b/web/src/lib/queries/asset.query.ts
+@@ -1,6 +1,7 @@
+ import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+ import { asMutation } from '#lib/queries/client.ts';
+ import { QueryKeys } from '#lib/queries/query-keys.ts';
++import { ApiRoute } from '#lib/route.ts';
+ import {
+   checkBulkUpload,
+   deleteAssets,
+@@ -34,6 +35,41 @@ export const getAssetInfoQuery = (params: AssetInfoParams) =>
+     staleTime: 0,
+   });
+
++type CaptureDateStatus = {
++  state: 'match' | 'different' | 'missing' | 'ambiguous' | 'unsupported' | 'unavailable' | 'failed' | 'stale';
++  immich: string | null;
++  original: string | null;
++  revision: string;
++  writeFailed?: boolean;
++};
++
++const requestAssetCaptureDate = async (id: string, options: RequestInit): Promise<CaptureDateStatus> => {
++  const response = await fetch(ApiRoute.assetCaptureDate({ id }), { ...options, cache: 'no-store' });
++  if (!response.ok) {
++    throw new Error('Could not access original capture date');
++  }
++  return (await response.json()) as CaptureDateStatus;
++};
++
++export const getAssetCaptureDateQuery = (id: string) =>
++  queryOptions({
++    queryKey: QueryKeys.assetCaptureDate({ id }),
++    queryFn: ({ signal }) => requestAssetCaptureDate(id, { signal }),
++    staleTime: 0,
++    gcTime: 0,
++  });
++
++export const syncAssetCaptureDateMutation = () =>
++  asMutation(
++    (id: string, revision: string) =>
++      requestAssetCaptureDate(id, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ revision }),
++      }),
++    { meta: { error: { toast: false } } },
++  );
++
+ export const getAssetOcrQuery = (id: string) =>
+   queryOptions({
+     queryKey: QueryKeys.assetOcr({ id }),
+diff --git a/web/src/lib/queries/query-keys.spec.ts b/web/src/lib/queries/query-keys.spec.ts
+index 859579b..ea62226 100644
+--- a/web/src/lib/queries/query-keys.spec.ts
++++ b/web/src/lib/queries/query-keys.spec.ts
+@@ -11,6 +11,7 @@ import {
+ } from '#lib/queries/album.query.ts';
+ import { getApiKeysQuery } from '#lib/queries/api-key.query.ts';
+ import {
++  getAssetCaptureDateQuery,
+   getAssetEditsQuery,
+   getAssetInfoQuery,
+   getAssetOcrQuery,
+@@ -143,6 +144,7 @@ const queries: Record<string, QueryFactory> = {
+   getAssetStatisticsQuery: () => getAssetStatisticsQuery({ isFavorite: true }),
+   getAssetInfoQuery: () => getAssetInfoQuery({ id }),
+   getAssetOcrQuery: () => getAssetOcrQuery(id),
++  getAssetCaptureDateQuery: () => getAssetCaptureDateQuery(id),
+   getAssetEditsQuery: () => getAssetEditsQuery(id),
+   getAuthStatusQuery: () => getAuthStatusQuery(),
+   getClusterGroupRequestsQuery: () => getClusterGroupRequestsQuery(),
+diff --git a/web/src/lib/queries/query-keys.ts b/web/src/lib/queries/query-keys.ts
+index 3e39f62..e84e31c 100644
+--- a/web/src/lib/queries/query-keys.ts
++++ b/web/src/lib/queries/query-keys.ts
+@@ -74,6 +74,7 @@ export const QueryKeys = {
+   assetStatistics: (params: Parameters<typeof getAssetStatistics>[0]) => ['assets', 'statistics', params],
+   asset: ({ id, ...params }: IdParams & { key?: string; slug?: string }) => ['assets', id, params],
+   assetOcr: ({ id }: IdParams) => ['assets', id, 'ocr'],
++  assetCaptureDate: ({ id }: IdParams) => ['assets', id, 'capture-date'],
+   assetEdits: ({ id }: IdParams) => ['assets', id, 'edits'],
+
+   // auth
+diff --git a/web/src/lib/route.ts b/web/src/lib/route.ts
+index ed211c9..70d3e38 100644
+--- a/web/src/lib/route.ts
++++ b/web/src/lib/route.ts
+@@ -170,6 +170,8 @@ export const ExternalRoute = {
+ };
+
+ export const ApiRoute = {
++  assetCaptureDate: ({ id }: { id: string }) => `${getBaseUrl()}/assets/${encodeURIComponent(id)}/capture-date`,
++
+   // integrity checks
+   integrityReportFile: (reportId: string) => `${getBaseUrl()}/admin/integrity/report/${reportId}/file`,
+   integrityReportCsv: (reportType: IntegrityReport) => `${getBaseUrl()}/admin/integrity/report/${reportType}/csv`,

@@ -1,1 +1,3 @@
-Read [CLAUDE.md](CLAUDE.md) for all repository instructions and guidelines.
+# Repository instructions
+
+Read and follow [CLAUDE.md](CLAUDE.md) before working in this repository.
