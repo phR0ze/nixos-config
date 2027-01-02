@@ -56,6 +56,12 @@
 #     writable external JPEG, MP4 and MOV originals. Web details compares the original with
 #     Immich and lets the owner repair an older mismatch one file at a time. Rolling back the
 #     package stops future writes but leaves changes to originals in place.
+#     The original is updated in place, with nothing created beside it. The edit is prepared and
+#     verified in `<mediaLocation>/capture-date/` first and removed afterwards. A folder left there
+#     with a `restore-to` file means the write was interrupted: copy the image or video next to it
+#     over the path in that file. Without a `restore-to` the original was never touched and the
+#     folder can be deleted. On an SMB share forced to another uid the modified time becomes the
+#     time of the edit, since only a file's owner can set it.
 #---------------------------------------------------------------------------------------------------
 { immich, lib, cudaCapabilities ? [ ], immichMl ? immich }:
 let

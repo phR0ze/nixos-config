@@ -188,7 +188,7 @@ index 1a3c708..5f050e1 100755
 
      it('should update Assets table if duplicateId is provided as null', async () => {
 diff --git a/server/src/services/asset.service.ts b/server/src/services/asset.service.ts
-index ce1834a..017b5d5 100644
+index ce1834a..fdaa058 100644
 --- a/server/src/services/asset.service.ts
 +++ b/server/src/services/asset.service.ts
 @@ -50,6 +50,7 @@ import {
@@ -199,7 +199,7 @@ index ce1834a..017b5d5 100644
  import { updateLockedColumns } from 'src/utils/database.js';
  import { extractTimeZone } from 'src/utils/date.js';
  import { batched, findOrFail } from 'src/utils/misc.js';
-@@ -85,6 +86,28 @@ export class AssetService extends BaseService {
+@@ -85,6 +86,31 @@ export class AssetService extends BaseService {
      return mapAsset(asset, { withStack: true, auth });
    }
 
@@ -207,7 +207,7 @@ index ce1834a..017b5d5 100644
 +    await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
 +    await using _lock = await this.lockRepository.lock(`metadata:${id}`);
 +    const failure = await this.lockRepository.captureFailure(id);
-+    const { wrote, ...result } = await checkCaptureDate(
++    const { wrote, error, ...result } = await checkCaptureDate(
 +      this.assetRepository,
 +      this.metadataRepository,
 +      id,
@@ -217,6 +217,9 @@ index ce1834a..017b5d5 100644
 +        failure,
 +      },
 +    );
++    if (error) {
++      this.logger.error(`Unable to sync the capture date of asset ${id} with its original: ${error}`);
++    }
 +    if (wrote) {
 +      await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'sidecar-write' } });
 +      await this.lockRepository.recordCaptureFailure(id);
@@ -228,7 +231,7 @@ index ce1834a..017b5d5 100644
    async update(auth: AuthDto, id: string, dto: UpdateAssetDto): Promise<AssetResponseDto> {
      await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
 
-@@ -102,7 +125,16 @@ export class AssetService extends BaseService {
+@@ -102,7 +128,16 @@ export class AssetService extends BaseService {
        }
      }
 
@@ -246,7 +249,7 @@ index ce1834a..017b5d5 100644
 
      const asset = await this.assetRepository.update({ id, ...rest });
 
-@@ -155,6 +187,10 @@ export class AssetService extends BaseService {
+@@ -155,6 +190,10 @@ export class AssetService extends BaseService {
      } = dto;
      await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids });
 
@@ -257,7 +260,7 @@ index ce1834a..017b5d5 100644
      const assetDto = omitBy({ isFavorite, visibility, duplicateId }, isUndefined);
      const exifDto = omitBy(
        {
-@@ -205,7 +241,9 @@ export class AssetService extends BaseService {
+@@ -205,7 +244,9 @@ export class AssetService extends BaseService {
      }
 
      if (shouldWriteSidecar) {
@@ -268,7 +271,7 @@ index ce1834a..017b5d5 100644
      } else {
        const assets = await this.assetRepository.getByIds(ids);
        for (const asset of assets) {
-@@ -541,6 +579,7 @@ export class AssetService extends BaseService {
+@@ -541,6 +582,7 @@ export class AssetService extends BaseService {
    }
 
    private async updateExif(dto: {
@@ -276,7 +279,7 @@ index ce1834a..017b5d5 100644
      id: string;
      description?: string;
      dateTimeOriginal?: string;
-@@ -572,7 +611,10 @@ export class AssetService extends BaseService {
+@@ -572,7 +614,10 @@ export class AssetService extends BaseService {
        }),
        lockedPropertiesBehavior: 'append',
      });
@@ -290,10 +293,10 @@ index ce1834a..017b5d5 100644
 
 diff --git a/server/src/services/capture-date.spec.ts b/server/src/services/capture-date.spec.ts
 new file mode 100644
-index 0000000..703d7a3
+index 0000000..e50e20d
 --- /dev/null
 +++ b/server/src/services/capture-date.spec.ts
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,188 @@
 +import { BadRequestException } from '@nestjs/common';
 +import { ExifDateTime } from 'exiftool-vendored';
 +import { AssetFileType, JobName, JobStatus } from 'src/enum.js';
@@ -358,7 +361,13 @@ index 0000000..703d7a3
 +    expect(mocks.metadata.writeTags).not.toHaveBeenCalled();
 +    expect(writeEmbeddedDate).not.toHaveBeenCalled();
 +    await expect(sut.captureDate(auth, id, status.revision)).resolves.toMatchObject({ state: 'match' });
-+    expect(writeEmbeddedDate).toHaveBeenCalledWith(asset.originalPath, target, 'v1', expect.any(Function));
++    expect(writeEmbeddedDate).toHaveBeenCalledWith(
++      asset.originalPath,
++      target,
++      'v1',
++      '/data/capture-date',
++      expect.any(Function),
++    );
 +    vi.mocked(readEmbeddedDate).mockResolvedValue(match);
 +    await expect(sut.captureDate(auth, id, status.revision)).resolves.toMatchObject({ state: 'match' });
 +    expect(writeEmbeddedDate).toHaveBeenCalledTimes(1);
@@ -440,7 +449,13 @@ index 0000000..703d7a3
 +    expect(writeEmbeddedDate).not.toHaveBeenCalled();
 +    mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
 +    await sut.handleSidecarWrite({ id, captureDate });
-+    expect(writeEmbeddedDate).toHaveBeenCalledWith(asset.originalPath, target, 'v1', expect.any(Function));
++    expect(writeEmbeddedDate).toHaveBeenCalledWith(
++      asset.originalPath,
++      target,
++      'v1',
++      '/data/capture-date',
++      expect.any(Function),
++    );
 +  });
 +
 +  it('preserves normal sidecar processing for uploads and ordinary metadata edits', async () => {
@@ -462,7 +477,7 @@ index 0000000..703d7a3
 +  it('reports an embedded failure and still extracts the corrected sidecar', async () => {
 +    const { sut, mocks, id, captureDate } = setupJob();
 +    vi.mocked(writeEmbeddedDate).mockRejectedValue(new Error('write failed'));
-+    await expect(sut.handleSidecarWrite({ id, captureDate })).rejects.toThrow('Could not verify');
++    await expect(sut.handleSidecarWrite({ id, captureDate })).rejects.toThrow('write failed');
 +    expect(mocks.job.queue).toHaveBeenCalledWith({
 +      name: JobName.AssetExtractMetadata,
 +      data: { id, source: 'sidecar-write' },
@@ -471,7 +486,7 @@ index 0000000..703d7a3
 +  });
 +});
 diff --git a/server/src/services/metadata.service.ts b/server/src/services/metadata.service.ts
-index eeb5892..89687bb 100644
+index eeb5892..4aaad6e 100644
 --- a/server/src/services/metadata.service.ts
 +++ b/server/src/services/metadata.service.ts
 @@ -25,11 +25,13 @@ import {
@@ -521,7 +536,7 @@ index eeb5892..89687bb 100644
 +      });
 +      if (result.state === 'failed' || result.state === 'unavailable') {
 +        await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id, source: 'sidecar-write' } });
-+        throw new Error('Could not verify the original file capture date');
++        throw new Error(`Could not verify the original file capture date: ${result.error ?? result.state}`);
 +      }
 +      if (result.state === 'match') {
 +        await this.lockRepository.recordCaptureFailure(id);
@@ -567,12 +582,14 @@ index ed0269a..f6162e4 100644
    | { name: JobName.AssetDetectFacesQueueAll; data: IBaseJob }
 diff --git a/server/src/utils/capture-date.ts b/server/src/utils/capture-date.ts
 new file mode 100644
-index 0000000..466228e
+index 0000000..d0d7c9d
 --- /dev/null
 +++ b/server/src/utils/capture-date.ts
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,150 @@
 +import { DateTime } from 'luxon';
 +import { createHash } from 'node:crypto';
++import { join } from 'node:path';
++import { StorageCore } from 'src/cores/storage.core.js';
 +import { AssetFileType, AssetStatus, AssetType } from 'src/enum.js';
 +import type { AssetRepository } from 'src/repositories/asset.repository.js';
 +import type { MetadataRepository } from 'src/repositories/metadata.repository.js';
@@ -586,6 +603,8 @@ index 0000000..466228e
 +  revision: string;
 +  writeFailed?: boolean;
 +  wrote?: boolean;
++  // For the server log only, it can name private paths.
++  error?: string;
 +};
 +
 +export function dateIntent(ownerId: string, date?: string, zone?: string) {
@@ -651,6 +670,7 @@ index 0000000..466228e
 +    revision: createHash('sha256')
 +      .update(JSON.stringify([id, asset.libraryId, path, target, embedded.original, embedded.revision]))
 +      .digest('hex'),
++    ...(embedded.error && { error: embedded.error }),
 +  };
 +
 +  if (failure === target && (embedded.state === 'different' || embedded.state === 'missing')) {
@@ -699,30 +719,36 @@ index 0000000..466228e
 +        await assets.unlockProperties(id, ['dateTimeOriginal', 'timeZone']);
 +      }
 +    }
-+    const result = await writeEmbeddedDate(path, target, embedded.revision, isCurrent);
++    const result = await writeEmbeddedDate(
++      path,
++      target,
++      embedded.revision,
++      join(StorageCore.getMediaLocation(), 'capture-date'),
++      isCurrent,
++    );
 +    if (!(await isCurrent())) {
 +      return { ...status, state: 'stale' };
 +    }
 +    return result.state === 'match'
 +      ? { ...status, state: 'match', original: result.original, writeFailed: false, wrote: true }
-+      : { ...status, state: 'failed' };
-+  } catch {
-+    return { ...status, state: 'failed' };
++      : { ...status, state: 'failed', error: `Original is ${result.state} after the write` };
++  } catch (error) {
++    return { ...status, state: 'failed', error: String(error) };
 +  }
 +}
 diff --git a/server/src/utils/embedded-date.spec.ts b/server/src/utils/embedded-date.spec.ts
 new file mode 100644
-index 0000000..21afb8b
+index 0000000..6388002
 --- /dev/null
 +++ b/server/src/utils/embedded-date.spec.ts
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,219 @@
 +/* eslint-disable unicorn/no-await-expression-member -- Fixture assertions inspect individual async results. */
 +import { execFile, spawnSync } from 'node:child_process';
-+import { chmod, link, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
++import { chmod, link, mkdtemp, open, readFile, readdir, rm, stat, symlink, utimes } from 'node:fs/promises';
 +import { tmpdir } from 'node:os';
 +import { join } from 'node:path';
 +import { promisify } from 'node:util';
-+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 +import { readEmbeddedDate, writeEmbeddedDate } from 'src/utils/embedded-date.js';
 +
 +const run = promisify(execFile);
@@ -732,6 +758,12 @@ index 0000000..21afb8b
 +  (tool) => spawnSync(tool, ['--version']).status === 0,
 +);
 +let directory: string;
++let staging: string;
++
++vi.mock('node:fs/promises', async (importActual) => {
++  const actual = await importActual<typeof import('node:fs/promises')>();
++  return { ...actual, open: vi.fn(actual.open) };
++});
 +
 +const metadata = (path: string, ...args: string[]) =>
 +  run('exiftool', ['-config', '', '-api', 'QuickTimeUTC=1', ...args, path], {
@@ -756,10 +788,12 @@ index 0000000..21afb8b
 +describe.skipIf(!toolsAvailable)('embedded capture dates with ExifTool and ffmpeg', () => {
 +  beforeEach(async () => {
 +    directory = await mkdtemp(join(tmpdir(), 'embedded-date-'));
++    staging = await mkdtemp(join(tmpdir(), 'embedded-date-staging-'));
 +  });
 +
 +  afterEach(async () => {
 +    await rm(directory, { recursive: true, force: true });
++    await rm(staging, { recursive: true, force: true });
 +  });
 +
 +  it.each(['jpg', 'mp4', 'mov'])(
@@ -774,10 +808,13 @@ index 0000000..21afb8b
 +      const before = await digest(path);
 +      const status = await readEmbeddedDate(path, target);
 +      expect(status.state).toBe('missing');
-+      const after = await writeEmbeddedDate(path, target, status.revision);
++      const after = await writeEmbeddedDate(path, target, status.revision, staging);
 +      expect(after).toMatchObject({ state: 'match', original: target });
 +      expect(await digest(path)).toBe(before);
++      expect(await readdir(directory)).toEqual([`synthetic.${extension}`]);
++      expect(await readdir(staging)).toEqual([]);
 +      expect(await stat(path, { bigint: true })).toMatchObject({
++        ino: original.ino,
 +        mode: original.mode,
 +        uid: original.uid,
 +        gid: original.gid,
@@ -788,7 +825,7 @@ index 0000000..21afb8b
 +        expect((await metadata(path, '-s3', '-QuickTime:CreateDate')).stdout.trim()).toBe('2025:03:02 06:45:32+00:00');
 +      }
 +      expect((await readEmbeddedDate(path, '2025-03-02T06:45:32.567Z')).state).toBe('match');
-+      expect((await writeEmbeddedDate(path, target, status.revision)).revision).toBe(after.revision);
++      expect((await writeEmbeddedDate(path, target, status.revision, staging)).revision).toBe(after.revision);
 +    },
 +  );
 +
@@ -799,25 +836,26 @@ index 0000000..21afb8b
 +    const status = await readEmbeddedDate(path, target);
 +    expect(status).toMatchObject({ state: 'different', original: '2025-01-01T08:45:32' });
 +    expect(await readFile(path)).toEqual(bytes);
-+    expect((await writeEmbeddedDate(path, target, status.revision)).state).toBe('match');
++    expect((await writeEmbeddedDate(path, target, status.revision, staging)).state).toBe('match');
 +  });
 +
 +  it('discards a staged copy if the asset changed while writing', async () => {
 +    const path = await fixture('jpg');
 +    const bytes = await readFile(path);
 +    const status = await readEmbeddedDate(path, target);
-+    await expect(writeEmbeddedDate(path, target, status.revision, () => Promise.resolve(false))).rejects.toThrow(
-+      'Original changed',
-+    );
++    await expect(
++      writeEmbeddedDate(path, target, status.revision, staging, () => Promise.resolve(false)),
++    ).rejects.toThrow('Original changed');
 +    expect(await readFile(path)).toEqual(bytes);
++    expect(await readdir(staging)).toEqual([]);
 +  });
 +
-+  it('rejects a stale revision without replacing the newer original', async () => {
++  it('rejects a stale revision without changing the newer original', async () => {
 +    const path = await fixture('jpg');
 +    const status = await readEmbeddedDate(path, target);
 +    await metadata(path, '-overwrite_original', '-Comment=Concurrent edit');
 +    const bytes = await readFile(path);
-+    await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow('Original changed');
++    await expect(writeEmbeddedDate(path, target, status.revision, staging)).rejects.toThrow('Original changed');
 +    expect(await readFile(path)).toEqual(bytes);
 +  });
 +
@@ -834,7 +872,7 @@ index 0000000..21afb8b
 +    );
 +    const status = await readEmbeddedDate(path, target);
 +    expect(status.state).toBe('ambiguous');
-+    await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow('cannot be written safely');
++    await expect(writeEmbeddedDate(path, target, status.revision, staging)).rejects.toThrow('cannot be written safely');
 +  });
 +
 +  it.skipIf(process.getuid?.() === 0)(
@@ -844,26 +882,26 @@ index 0000000..21afb8b
 +      await chmod(path, 0o440);
 +      const bytes = await readFile(path);
 +      const status = await readEmbeddedDate(path, target);
-+      await expect(writeEmbeddedDate(path, target, status.revision)).rejects.toThrow(/EACCES|EPERM/);
++      await expect(writeEmbeddedDate(path, target, status.revision, staging)).rejects.toThrow(/EACCES|EPERM/);
 +      expect(await readFile(path)).toEqual(bytes);
 +      await chmod(path, 0o640);
 +      const retry = await readEmbeddedDate(path, target);
-+      expect(await writeEmbeddedDate(path, target, retry.revision)).toMatchObject({ state: 'match' });
++      expect(await writeEmbeddedDate(path, target, retry.revision, staging)).toMatchObject({ state: 'match' });
 +    },
 +  );
 +
-+  it.skipIf(!aclToolsAvailable)('preserves ACLs and extended attributes on replacement', async () => {
++  it.skipIf(!aclToolsAvailable)('preserves ACLs and extended attributes on update', async () => {
 +    const path = await fixture('jpg');
 +    await run('setfacl', ['-m', 'u:65534:r--', path]);
 +    await run('setfattr', ['-n', 'user.fixture', '-v', 'metadata', path]);
 +    const before = await run('getfacl', ['-cn', path]);
 +    const status = await readEmbeddedDate(path, target);
-+    expect(await writeEmbeddedDate(path, target, status.revision)).toMatchObject({ state: 'match' });
++    expect(await writeEmbeddedDate(path, target, status.revision, staging)).toMatchObject({ state: 'match' });
 +    expect((await run('getfacl', ['-cn', path])).stdout).toBe(before.stdout);
 +    expect((await run('getfattr', ['--only-values', '-n', 'user.fixture', path])).stdout).toBe('metadata');
 +  });
 +
-+  it('refuses symlink and hardlink replacements', async () => {
++  it('refuses symlinks and hardlinks', async () => {
 +    const path = await fixture('jpg');
 +    const symlinked = join(directory, 'symlink.jpg');
 +    await symlink(path, symlinked);
@@ -871,18 +909,70 @@ index 0000000..21afb8b
 +    await link(path, join(directory, 'hardlink.jpg'));
 +    expect((await readEmbeddedDate(path, target)).state).toBe('unavailable');
 +  });
++
++  it('reads again when a network share adjusts the file times after a write', async () => {
++    const path = await fixture('jpg');
++    const pending = readEmbeddedDate(path, target);
++    await utimes(path, new Date(), new Date());
++    expect((await pending).state).toBe('missing');
++  });
++
++  it('recovers from a partial write, or keeps the verified copy when the original stays incomplete', async () => {
++    const { open: actualOpen } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
++    const path = await fixture('jpg');
++    const failWrites = (count: number) => {
++      let remaining = count;
++      vi.mocked(open).mockImplementation(async (...args) => {
++        const file = await actualOpen(...args);
++        const write = file.write.bind(file) as (buffer: Buffer, ...rest: number[]) => ReturnType<typeof file.write>;
++        file.write = (async (buffer: Buffer, offset: number, length: number, position: number) => {
++          if (remaining-- > 0) {
++            await write(buffer, offset, Math.floor(length / 2), position);
++            throw new Error('EIO');
++          }
++          return write(buffer, offset, length, position);
++        }) as unknown as typeof file.write;
++        return file;
++      });
++    };
++    try {
++      failWrites(Infinity);
++      const before = await digest(path);
++      const status = await readEmbeddedDate(path, target);
++      await expect(writeEmbeddedDate(path, target, status.revision, staging)).rejects.toThrow(
++        /may be incomplete, restore it from .*synthetic\.jpg: Error: EIO/,
++      );
++      const [kept] = await readdir(staging);
++      expect(await readFile(join(staging, kept, 'restore-to'), 'utf8')).toBe(path);
++      const copy = join(staging, kept, 'synthetic.jpg');
++      expect(await digest(copy)).toBe(before);
++      expect((await readEmbeddedDate(copy, target)).state).toBe('match');
++
++      await rm(join(staging, kept), { recursive: true });
++      await rm(path);
++      await fixture('jpg');
++      failWrites(1);
++      const retry = await readEmbeddedDate(path, target);
++      expect(await writeEmbeddedDate(path, target, retry.revision, staging)).toMatchObject({ state: 'match' });
++      expect(await digest(path)).toBe(before);
++      expect(await readdir(staging)).toEqual([]);
++    } finally {
++      vi.mocked(open).mockImplementation(actualOpen);
++    }
++  }, 30_000);
 +});
 diff --git a/server/src/utils/embedded-date.ts b/server/src/utils/embedded-date.ts
 new file mode 100644
-index 0000000..e36651d
+index 0000000..1901006
 --- /dev/null
 +++ b/server/src/utils/embedded-date.ts
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,352 @@
 +import { DateTime } from 'luxon';
 +import { execFile } from 'node:child_process';
 +import { constants } from 'node:fs';
-+import { lstat, mkdtemp, open, rename, rm } from 'node:fs/promises';
-+import { basename, dirname, join, resolve } from 'node:path';
++import { lstat, mkdir, mkdtemp, open, rm, writeFile, type FileHandle } from 'node:fs/promises';
++import { basename, join, resolve } from 'node:path';
++import { setTimeout } from 'node:timers/promises';
 +import { promisify } from 'node:util';
 +
 +const run = promisify(execFile);
@@ -906,11 +996,18 @@ index 0000000..e36651d
 +  timeout: 120_000,
 +  maxBuffer: 1024 * 1024,
 +};
++// Staging reads a whole original, which for a long video on a network share takes minutes.
++const stagingOptions = { ...processOptions, timeout: 1_800_000 };
++const BLOCK_SIZE = 4 * 1024 * 1024;
++const ATTEMPTS = 4;
++const SETTLE_MS = 1500;
 +
 +type Status = {
 +  state: 'match' | 'different' | 'missing' | 'ambiguous' | 'unsupported' | 'unavailable';
 +  original: string | null;
 +  revision: string;
++  // For the server log only, it can name private paths.
++  error?: string;
 +};
 +type Format = 'JPEG' | 'MP4' | 'MOV';
 +const isSupportedFormat = (format: unknown): format is Format => ['JPEG', 'MP4', 'MOV'].includes(String(format));
@@ -994,7 +1091,19 @@ index 0000000..e36651d
 +}
 +
 +async function inspect(path: string, target: string): Promise<Status & { format?: Format }> {
-+  const revision = await fileRevision(path);
++  // A network share can adjust a file's times shortly after a write, so read again until they settle.
++  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
++    const revision = await fileRevision(path);
++    const status = await readStatus(path, target, revision);
++    if ((await fileRevision(path)) === revision) {
++      return status;
++    }
++    await setTimeout(SETTLE_MS);
++  }
++  throw new Error('Original kept changing while reading capture metadata');
++}
++
++async function readStatus(path: string, target: string, revision: string): Promise<Status & { format?: Format }> {
 +  const wanted = parseDate(target);
 +  if (!wanted?.offset) {
 +    return { state: 'ambiguous', original: null, revision };
@@ -1018,9 +1127,6 @@ index 0000000..e36651d
 +  const [entry] = JSON.parse(stdout) as Record<string, unknown>[];
 +  if (stderr || Object.keys(entry).some((key) => /:(?:Warning|Error)$/.test(key))) {
 +    throw new Error('Original metadata could not be read safely');
-+  }
-+  if ((await fileRevision(path)) !== revision) {
-+    throw new Error('Original changed while reading capture metadata');
 +  }
 +
 +  const format = entry['File:FileType'];
@@ -1050,15 +1156,98 @@ index 0000000..e36651d
 +export async function readEmbeddedDate(path: string, target: string): Promise<Status> {
 +  try {
 +    return await inspect(resolve(path), target);
-+  } catch {
-+    return { state: 'unavailable', original: null, revision: '' };
++  } catch (error) {
++    return { state: 'unavailable', original: null, revision: '', error: String(error) };
 +  }
 +}
 +
++// Covers the image or audio/video data but none of the metadata.
++async function mediaHash(path: string) {
++  const { stdout } = await run(
++    'exiftool',
++    [...exiftoolOptions, '-api', 'ImageHashType=SHA256', '-s3', '-ImageDataHash', path],
++    stagingOptions,
++  );
++  const hash = stdout.trim();
++  if (!hash) {
++    throw new Error('The media data could not be hashed');
++  }
++  return hash;
++}
++
++async function readBlock(file: FileHandle, buffer: Buffer, position: number) {
++  let length = 0;
++  while (length < buffer.length) {
++    const { bytesRead } = await file.read(buffer, length, buffer.length - length, position + length);
++    if (bytesRead === 0) {
++      break;
++    }
++    length += bytesRead;
++  }
++  return buffer.subarray(0, length);
++}
++
++// Updates the existing file in place, writing only the blocks that differ. Returns whether any did.
++async function syncContent(source: string, path: string, revision: string) {
++  await using from = await open(source, constants.O_RDONLY);
++  await using to = await open(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++  const { dev, ino } = await to.stat({ bigint: true });
++  if (!revision.startsWith(`${dev}:${ino}:`)) {
++    throw new Error('Original was replaced while updating it');
++  }
++  const { size } = await from.stat();
++  const wantedBuffer = Buffer.alloc(BLOCK_SIZE);
++  const currentBuffer = Buffer.alloc(BLOCK_SIZE);
++  let changed = false;
++  for (let position = 0; position < size; position += BLOCK_SIZE) {
++    const wanted = await readBlock(from, wantedBuffer, position);
++    if (wanted.length !== Math.min(BLOCK_SIZE, size - position)) {
++      throw new Error('The staged file could not be read completely');
++    }
++    if (wanted.equals(await readBlock(to, currentBuffer.subarray(0, wanted.length), position))) {
++      continue;
++    }
++    changed = true;
++    for (let written = 0; written < wanted.length;) {
++      const { bytesWritten } = await to.write(wanted, written, wanted.length - written, position + written);
++      written += bytesWritten;
++    }
++  }
++  const updated = await to.stat();
++  if (updated.size !== size) {
++    changed = true;
++    await to.truncate(size);
++  }
++  await to.sync();
++  return changed;
++}
++
++// Repeats until a pass finds the original already identical, which both retries and verifies the write.
++async function updateOriginal(staged: string, original: string, revision: string) {
++  let cause: unknown;
++  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
++    try {
++      if (!(await syncContent(staged, original, revision))) {
++        return;
++      }
++    } catch (error) {
++      cause = error;
++      await setTimeout(SETTLE_MS);
++    }
++  }
++  throw new Error(`The original may be incomplete, restore it from ${staged}: ${cause}`, { cause });
++}
++
++/**
++Updates the original itself: nothing is created beside it and it keeps its inode, owner, mode and attributes.
++The edit is prepared and verified in `stagingRoot` first. That copy is only kept if updating the original was
++interrupted or failed, along with a `restore-to` file holding the original's path.
++*/
 +export async function writeEmbeddedDate(
 +  path: string,
 +  target: string,
 +  revision: string,
++  stagingRoot: string,
 +  isCurrent?: () => Promise<boolean>,
 +): Promise<Status> {
 +  const original = resolve(path);
@@ -1074,13 +1263,14 @@ index 0000000..e36651d
 +    throw new Error('Original capture date cannot be written safely');
 +  }
 +
-+  // Check file write permission before staging, since replacing a file only requires directory access.
++  // Check write permission before staging.
 +  const file = await open(original, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 +  await file.close();
-+  const directory = await mkdtemp(join(dirname(original), '.immich-capture-date-'));
++  await mkdir(stagingRoot, { recursive: true });
++  const directory = await mkdtemp(join(stagingRoot, 'write-'));
++  let isIncomplete = false;
 +  try {
 +    const staged = join(directory, basename(original));
-+    await run('cp', ['--preserve=mode,ownership,timestamps,xattr', '--', original, staged], processOptions);
 +    const wall = wanted.value.toFormat('yyyy:MM:dd HH:mm:ss');
 +    const fraction = wanted.value.toFormat('SSS');
 +    const offset = wanted.value.toFormat('ZZ');
@@ -1095,34 +1285,38 @@ index 0000000..e36651d
 +        : [`-Keys:CreationDate=${date}`, ...videoClockTags.map((tag) => `-QuickTime:${tag}=${wall}${offset}`)];
 +    const { stderr } = await run(
 +      'exiftool',
-+      [...exiftoolOptions, '-overwrite_original_in_place', ...assignments, staged],
-+      processOptions,
++      [...exiftoolOptions, ...assignments, '-o', staged, original],
++      stagingOptions,
 +    );
 +    const verified = await inspect(staged, target);
 +    if (stderr || verified.state !== 'match') {
-+      throw new Error('The staged file did not verify after writing its capture date');
++      throw new Error(`The staged file did not verify after writing its capture date: ${stderr || verified.state}`);
++    }
++    if ((await mediaHash(staged)) !== (await mediaHash(original))) {
++      throw new Error('The staged file does not hold the same media as the original');
 +    }
 +    await run('touch', ['--reference', original, '--', staged], processOptions);
-+    const sourceStats = await lstat(original);
-+    const stagedStats = await lstat(staged);
-+    if (
-+      sourceStats.mode !== stagedStats.mode ||
-+      sourceStats.uid !== stagedStats.uid ||
-+      sourceStats.gid !== stagedStats.gid
-+    ) {
-+      throw new Error('Original permissions could not be preserved');
-+    }
++    await run('sync', ['--', staged], processOptions);
 +    if ((isCurrent && !(await isCurrent())) || (await fileRevision(original)) !== revision) {
 +      throw new Error('Original changed while staging its capture date');
 +    }
-+    await rename(staged, original);
++
++    await writeFile(join(directory, 'restore-to'), original, { flush: true });
++    isIncomplete = true;
++    await updateOriginal(staged, original, revision);
++    isIncomplete = false;
++
++    // Only a file's owner can set its times, which Immich is not on a share mounted for another user.
++    await run('touch', ['--no-create', '--reference', staged, '--', original], processOptions).catch(() => {});
 +    const result = await inspect(original, target);
 +    if (result.state !== 'match') {
 +      throw new Error('The original did not verify after writing its capture date');
 +    }
 +    return result;
 +  } finally {
-+    await rm(directory, { recursive: true, force: true });
++    if (!isIncomplete) {
++      await rm(directory, { recursive: true, force: true });
++    }
 +  }
 +}
 diff --git a/server/test/repositories/config.repository.mock.ts b/server/test/repositories/config.repository.mock.ts
