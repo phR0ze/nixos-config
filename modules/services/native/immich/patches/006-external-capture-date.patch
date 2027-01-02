@@ -293,10 +293,10 @@ index ce1834a..fdaa058 100644
 
 diff --git a/server/src/services/capture-date.spec.ts b/server/src/services/capture-date.spec.ts
 new file mode 100644
-index 0000000..e50e20d
+index 0000000..85e2621
 --- /dev/null
 +++ b/server/src/services/capture-date.spec.ts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,200 @@
 +import { BadRequestException } from '@nestjs/common';
 +import { ExifDateTime } from 'exiftool-vendored';
 +import { AssetFileType, JobName, JobStatus } from 'src/enum.js';
@@ -474,6 +474,18 @@ index 0000000..e50e20d
 +    expect(writeEmbeddedDate).not.toHaveBeenCalled();
 +  });
 +
++  it('logs an edit that is not written to the original, unless a newer one replaces it', async () => {
++    const { sut, mocks, id, captureDate } = setupJob();
++    vi.mocked(readEmbeddedDate).mockResolvedValue({ state: 'ambiguous', original: null, revision: 'v1' });
++    await expect(sut.handleSidecarWrite({ id, captureDate: { ...captureDate, target: original } })).resolves.toBe(
++      JobStatus.Success,
++    );
++    expect(mocks.logger.warn).not.toHaveBeenCalled();
++    await expect(sut.handleSidecarWrite({ id, captureDate })).resolves.toBe(JobStatus.Success);
++    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining('(ambiguous)'));
++    expect(writeEmbeddedDate).not.toHaveBeenCalled();
++  });
++
 +  it('reports an embedded failure and still extracts the corrected sidecar', async () => {
 +    const { sut, mocks, id, captureDate } = setupJob();
 +    vi.mocked(writeEmbeddedDate).mockRejectedValue(new Error('write failed'));
@@ -486,7 +498,7 @@ index 0000000..e50e20d
 +  });
 +});
 diff --git a/server/src/services/metadata.service.ts b/server/src/services/metadata.service.ts
-index eeb5892..4aaad6e 100644
+index eeb5892..5b8ae3a 100644
 --- a/server/src/services/metadata.service.ts
 +++ b/server/src/services/metadata.service.ts
 @@ -25,11 +25,13 @@ import {
@@ -511,7 +523,7 @@ index eeb5892..4aaad6e 100644
      const [{ metadata, reverseGeocoding }, asset] = await Promise.all([
        this.getConfig({ withCache: true }),
        this.assetJobRepository.getForMetadataExtraction(data.id),
-@@ -486,7 +489,41 @@ export class MetadataService extends BaseService {
+@@ -486,7 +489,45 @@ export class MetadataService extends BaseService {
 
    @OnJob({ name: JobName.SidecarWrite, queue: QueueName.Sidecar })
    async handleSidecarWrite(job: JobOf<JobName.SidecarWrite>): Promise<JobStatus> {
@@ -540,6 +552,10 @@ index eeb5892..4aaad6e 100644
 +      }
 +      if (result.state === 'match') {
 +        await this.lockRepository.recordCaptureFailure(id);
++      } else if (result.state !== 'stale') {
++        this.logger.warn(
++          `Capture date of asset ${id} was saved in Immich but not written to its original (${result.state}): ${asset.originalPath}`,
++        );
 +      }
 +      return status;
 +    } catch (error) {
@@ -554,7 +570,7 @@ index eeb5892..4aaad6e 100644
      const asset = await this.assetJobRepository.getForSidecarWriteJob(id);
      if (!asset) {
        return JobStatus.Failed;
-@@ -527,7 +564,11 @@ export class MetadataService extends BaseService {
+@@ -527,7 +568,11 @@ export class MetadataService extends BaseService {
        return JobStatus.Skipped;
      }
 
@@ -738,10 +754,10 @@ index 0000000..d0d7c9d
 +}
 diff --git a/server/src/utils/embedded-date.spec.ts b/server/src/utils/embedded-date.spec.ts
 new file mode 100644
-index 0000000..6388002
+index 0000000..e489eed
 --- /dev/null
 +++ b/server/src/utils/embedded-date.spec.ts
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,234 @@
 +/* eslint-disable unicorn/no-await-expression-member -- Fixture assertions inspect individual async results. */
 +import { execFile, spawnSync } from 'node:child_process';
 +import { chmod, link, mkdtemp, open, readFile, readdir, rm, stat, symlink, utimes } from 'node:fs/promises';
@@ -837,6 +853,21 @@ index 0000000..6388002
 +    expect(status).toMatchObject({ state: 'different', original: '2025-01-01T08:45:32' });
 +    expect(await readFile(path)).toEqual(bytes);
 +    expect((await writeEmbeddedDate(path, target, status.revision, staging)).state).toBe('match');
++  });
++
++  it.each([
++    ['2015:06:12 08:09: 3', '2015-06-12T08:09:03'],
++    ['2015: 2: 4  5: 6: 7', '2015-02-04T05:06:07'],
++  ])('repairs the space-padded scanner date %s', async (value, original) => {
++    const path = await fixture('jpg');
++    await metadata(path, '-overwrite_original', '-n', `-ExifIFD:DateTimeOriginal#=${value}`);
++    expect((await metadata(path, '-s3', '-DateTimeOriginal')).stdout.trimEnd()).toBe(value);
++    const status = await readEmbeddedDate(path, target);
++    expect(status).toMatchObject({ state: 'different', original });
++    expect(await writeEmbeddedDate(path, target, status.revision, staging)).toMatchObject({
++      state: 'match',
++      original: target,
++    });
 +  });
 +
 +  it('discards a staged copy if the asset changed while writing', async () => {
@@ -963,10 +994,10 @@ index 0000000..6388002
 +});
 diff --git a/server/src/utils/embedded-date.ts b/server/src/utils/embedded-date.ts
 new file mode 100644
-index 0000000..1901006
+index 0000000..c77b089
 --- /dev/null
 +++ b/server/src/utils/embedded-date.ts
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,354 @@
 +import { DateTime } from 'luxon';
 +import { execFile } from 'node:child_process';
 +import { constants } from 'node:fs';
@@ -1016,7 +1047,9 @@ index 0000000..1901006
 +
 +const parseDate = (raw: string): ParsedDate | undefined => {
 +  // Use UTC as the arithmetic frame for offset-free wall times, without assigning an offset to them.
-+  const iso = raw.replace(/^(\d{4}):(\d{2}):(\d{2}) /, '$1-$2-$3T');
++  // Some scanners pad with a space instead of a zero, like `08:09: 3`.
++  const padded = raw.replaceAll(/(?<=[: ]) (?=\d)/g, '0');
++  const iso = padded.replace(/^(\d{4}):(\d{2}):(\d{2}) /, '$1-$2-$3T');
 +  const parts = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(iso);
 +  if (!parts || iso.startsWith('0000')) {
 +    return;
